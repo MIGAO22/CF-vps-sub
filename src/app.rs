@@ -105,7 +105,7 @@ pub fn router(state: AppState) -> Router {
         let redirect_path = Arc::new(format!("{base_path}/"));
         let base_for_check = Arc::new(base_path.clone());
         Router::new()
-            .nest(&base_path, inner)
+            .nest(&format!("{base_path}/"), inner)
             .fallback(not_found)
             .layer(middleware::from_fn(move |request: Request, next: Next| {
                 let base_for_check = base_for_check.clone();
