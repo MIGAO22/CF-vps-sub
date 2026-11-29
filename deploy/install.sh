@@ -20,7 +20,7 @@ fi
 if ! id cf-vps-sub >/dev/null 2>&1; then
     useradd --system --home-dir /var/lib/cf-vps-sub --shell /usr/sbin/nologin cf-vps-sub
 fi
-install -d -o cf-vps-sub -g cf-vps-sub /var/lib/cf-vps-sub
+install -d -m 0700 -o cf-vps-sub -g cf-vps-sub /var/lib/cf-vps-sub
 install -d -m 0755 /usr/local/lib/cf-vps-sub
 install -m 0755 "$BINARY" /usr/local/bin/cf-vps-sub
 install -m 0755 "$ROOT_DIR/deploy.sh" /usr/local/lib/cf-vps-sub/deploy.sh

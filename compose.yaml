@@ -14,6 +14,8 @@ services:
       - /tmp:rw,noexec,nosuid,size=16m
     cap_drop:
       - ALL
+    volumes:
+      - cf-vps-sub-data:/var/lib/cf-vps-sub
     security_opt:
       - no-new-privileges:true
     healthcheck:
@@ -27,3 +29,6 @@ services:
       interval: 30s
       timeout: 3s
       retries: 3
+
+volumes:
+  cf-vps-sub-data:

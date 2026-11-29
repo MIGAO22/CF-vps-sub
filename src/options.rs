@@ -419,6 +419,8 @@ mod tests {
             port: 3000,
             password_digest: None,
             session_secret: [0; 32],
+            credentials_file: std::path::PathBuf::new(),
+            public_domain: None,
             session_ttl: Default::default(),
             cookie_secure: false,
             require_auth_sub: false,

@@ -25,6 +25,8 @@ pub struct Config {
     pub port: u16,
     pub password_digest: Option<[u8; 32]>,
     pub session_secret: [u8; 32],
+    pub credentials_file: PathBuf,
+    pub public_domain: Option<String>,
     pub session_ttl: Duration,
     pub cookie_secure: bool,
     pub require_auth_sub: bool,
@@ -108,6 +110,10 @@ impl Config {
 
         let converter_url = env_value("CF_SUB_CONVERTER_URL")?
             .unwrap_or_else(|| "https://url.v1.mk/sub".to_string());
+        let credentials_file = env_value("CF_SUB_CREDENTIALS_FILE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/var/lib/cf-vps-sub/credentials.json"));
+        let public_domain = env_value("CF_SUB_DOMAIN");
         validate_http_url(&converter_url, "CF_SUB_CONVERTER_URL")?;
         let dynamic_api =
             env_value("CF_SUB_DYNAMIC_API")?.unwrap_or_else(|| DEFAULT_DYNAMIC_API.to_string());
@@ -151,6 +157,8 @@ impl Config {
             port,
             password_digest,
             session_secret,
+            credentials_file,
+            public_domain,
             session_ttl: Duration::from_secs(session_ttl_hours * 3600),
             cookie_secure: env_bool("CF_SUB_COOKIE_SECURE", false)?,
             require_auth_sub,
@@ -175,10 +183,6 @@ impl Config {
             dynamic_secret: env_value("CF_SUB_DYNAMIC_SECRET")?
                 .unwrap_or_else(|| DEFAULT_DYNAMIC_SECRET.to_string()),
         })
-    }
-
-    pub fn password_enabled(&self) -> bool {
-        self.password_digest.is_some()
     }
 
     pub fn root_path(&self) -> String {

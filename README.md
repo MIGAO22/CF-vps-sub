@@ -5,7 +5,7 @@
 ## 功能
 
 - 一个 Axum 服务同时提供配置台、订阅接口、健康检查和受保护的调试接口。
-- 配置台分为“主页”和“设置”页，协议、传输、端口、ECH、运营商和转换地址集中管理。
+- 配置台主页保留全部订阅功能；设置页集中版本检查/更新指引、登录密码、服务配置与安全状态。
 - 优选 IP 来源共 20 个，可多选；按钮按宽度自动换行，不会挤在一行。
 - 已移除 VPS 无用的“原生地址”节点及前端开关。
 - 远程 IP 源：GitHub 优选列表、VPS789 三网榜、VPS789 综合榜、BestProxy 反代池、Uouin 动态接口。
@@ -84,6 +84,16 @@ sudo c
 
 访问路径是可选 URL 前缀，例如设置为 `/cf` 后，配置台为 `/cf/`，订阅为 `/cf/{UUID}/sub`。SSL 选项会安装/配置 Caddy 并放行 80、443：域名可申请公共受信证书并自动续期；公网 IP 默认使用 Caddy 本地 CA 自签名证书，需客户端手动信任。域名需提前解析到本机，80/443 需未被占用。
 
+### 网页设置页
+
+设置页提供：
+
+- 当前版本、最新 Release 检查和更新指引；实际更新仍通过 `sudo c` 的 12 号选项执行，网页不会直接修改系统文件。
+- 登录密码修改；保存后会话密钥会轮换，旧会话立即失效，新密码保存在 `/var/lib/cf-vps-sub/credentials.json`，重启后继续生效。
+- 服务端口、访问路径、默认 IP/域名来源、转换地址、SSL、安全 Cookie 与订阅鉴权状态；这些配置通过 `sudo c` 对应选项修改。
+
+如手动编辑 `/etc/cf-vps-sub.env` 中的密码，请先删除凭据文件，或使用网页/SSH 菜单改密，否则启动时会优先读取已保存的凭据。
+
 ### 二进制 + systemd
 
 下载与本机架构匹配的 Release 压缩包并校验 `SHA256SUMS`，然后：
@@ -124,7 +134,7 @@ docker compose up -d --build
 docker compose logs -f
 ```
 
-Compose 默认将宿主机的 `6699` 映射到容器内的 `3000`，并且只绑定到 `127.0.0.1`。修改 `.env` 中的 `CF_SUB_PORT` 即可自定义宿主机对外端口；直接运行镜像时容器默认监听 `6699`。
+Compose 默认将宿主机的 `6699` 映射到容器内的 `3000`，并且只绑定到 `127.0.0.1`。修改 `.env` 中的 `CF_SUB_PORT` 即可自定义宿主机对外端口；直接运行镜像时容器默认监听 `6699`。Compose 使用命名卷保存网页修改后的密码和会话密钥。
 
 ## 路由
 
@@ -192,6 +202,7 @@ curl 'https://your-vps.example.com/11111111-2222-3333-4444-555555555555/sub?doma
 - `CF_SUB_DEFAULT_DOMAIN_SOURCES`：默认优选域名来源，逗号分隔。
 - `CF_SUB_PASSWORD`：管理页密码；留空表示开放管理页。
 - `CF_SUB_SESSION_SECRET`：会话签名密钥；留空则每次启动随机生成。
+- `CF_SUB_CREDENTIALS_FILE`：网页改密后的凭据文件，默认 `/var/lib/cf-vps-sub/credentials.json`。
 - `CF_SUB_SESSION_TTL_HOURS`：登录有效期，默认 12 小时。
 - `CF_SUB_COOKIE_SECURE`：HTTPS 部署时设为 `true`。
 - `CF_SUB_REQUIRE_AUTH_SUB`：是否要求订阅也登录。

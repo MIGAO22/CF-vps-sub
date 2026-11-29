@@ -1,4 +1,8 @@
-use crate::{config::Config, error::AppError};
+use crate::{
+    config::Config,
+    credentials::{CredentialStore, Credentials},
+    error::AppError,
+};
 use axum::http::{
     HeaderMap,
     header::{self},
@@ -22,7 +26,8 @@ type HmacSha256 = Hmac<Sha256>;
 
 #[derive(Debug, Clone)]
 pub struct Auth {
-    config: std::sync::Arc<Config>,
+    config: Arc<Config>,
+    credentials: CredentialStore,
     limiter: Arc<LoginLimiter>,
 }
 
@@ -44,22 +49,38 @@ pub enum LoginGate {
 }
 
 impl Auth {
-    pub fn new(config: std::sync::Arc<Config>) -> Self {
-        Self {
+    pub fn new(config: Arc<Config>) -> anyhow::Result<Self> {
+        let credentials = CredentialStore::new(
+            Credentials {
+                password_digest: config.password_digest,
+                session_secret: config.session_secret,
+            },
+            config.credentials_file.clone(),
+        )?;
+        Ok(Self {
             config,
+            credentials,
             limiter: Arc::new(LoginLimiter::default()),
-        }
+        })
+    }
+
+    pub fn password_enabled(&self) -> bool {
+        self.credentials.snapshot().password_digest.is_some()
+    }
+
+    pub fn change_password(&self, password: &str) -> anyhow::Result<()> {
+        self.credentials.change_password(password)
     }
 
     pub fn is_authed(&self, headers: &HeaderMap) -> bool {
-        if !self.config.password_enabled() {
+        if !self.password_enabled() {
             return true;
         }
         cookie_value(headers, SESSION_COOKIE).is_some_and(|token| self.verify_session(token))
     }
 
     pub fn verify_password(&self, password: &str) -> bool {
-        let Some(expected) = self.config.password_digest else {
+        let Some(expected) = self.credentials.snapshot().password_digest else {
             return false;
         };
         let actual = Sha256::digest(password.as_bytes());
@@ -67,14 +88,14 @@ impl Auth {
     }
 
     pub fn session_cookie(&self) -> String {
+        let secret = self.credentials.snapshot().session_secret;
         let expires = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs()
             + self.config.session_ttl.as_secs();
         let payload = URL_SAFE_NO_PAD.encode(expires.to_string());
-        let mut mac =
-            HmacSha256::new_from_slice(&self.config.session_secret).expect("HMAC 密钥长度有效");
+        let mut mac = HmacSha256::new_from_slice(&secret).expect("HMAC 密钥长度有效");
         mac.update(payload.as_bytes());
         let signature = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
         build_cookie(
@@ -185,8 +206,8 @@ impl Auth {
         let Ok(signature) = URL_SAFE_NO_PAD.decode(signature) else {
             return false;
         };
-        let mut mac =
-            HmacSha256::new_from_slice(&self.config.session_secret).expect("HMAC 密钥长度有效");
+        let secret = self.credentials.snapshot().session_secret;
+        let mut mac = HmacSha256::new_from_slice(&secret).expect("HMAC 密钥长度有效");
         mac.update(payload.as_bytes());
         let expected = mac.finalize().into_bytes();
         if !bool::from(signature.ct_eq(expected.as_slice())) {
@@ -276,6 +297,8 @@ mod tests {
             port: 3000,
             password_digest: Some(Sha256::digest(b"secret").into()),
             session_secret: [secret; 32],
+            credentials_file: std::path::PathBuf::new(),
+            public_domain: None,
             session_ttl: Duration::from_secs(3600),
             cookie_secure: false,
             require_auth_sub: false,
@@ -302,19 +325,19 @@ mod tests {
 
     #[test]
     fn session_signature_and_expiry_are_verified() {
-        let auth = Auth::new(config(7));
+        let auth = Auth::new(config(7)).unwrap();
         let cookie = auth.session_cookie();
         let token = cookie.split(';').next().unwrap().split_once('=').unwrap().1;
         assert!(auth.verify_session(token));
         let mut tampered = token.to_string();
         tampered.push('x');
         assert!(!auth.verify_session(&tampered));
-        assert!(!Auth::new(config(8)).verify_session(token));
+        assert!(!Auth::new(config(8)).unwrap().verify_session(token));
     }
 
     #[test]
     fn csrf_uses_constant_time_comparison() {
-        let auth = Auth::new(config(1));
+        let auth = Auth::new(config(1)).unwrap();
         assert!(auth.verify_csrf("token", Some("token")));
         assert!(!auth.verify_csrf("token", Some("other")));
         assert!(!auth.verify_csrf("token", None));
@@ -323,7 +346,7 @@ mod tests {
 
     #[tokio::test]
     async fn login_failures_eventually_lock() {
-        let auth = Auth::new(config(1));
+        let auth = Auth::new(config(1)).unwrap();
         let mut locked = false;
         for _ in 0..5 {
             if let Err(LoginGate::Locked(_)) = auth.begin_login("127.0.0.1").await {

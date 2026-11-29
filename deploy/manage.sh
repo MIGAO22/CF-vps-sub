@@ -197,6 +197,9 @@ change_password() {
         return
     fi
     secret=$(random_token)
+    local credential_file
+    credential_file=$(read_env CF_SUB_CREDENTIALS_FILE 2>/dev/null || echo "/var/lib/cf-vps-sub/credentials.json")
+    rm -f "$credential_file"
     if ! apply_env_changes CF_SUB_PASSWORD "$first" CF_SUB_SESSION_SECRET "$secret"; then
         pause
         return

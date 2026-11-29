@@ -20,6 +20,8 @@ fn config(password: bool) -> Arc<Config> {
         port: 3000,
         password_digest: password.then(|| Sha256::digest(b"secret").into()),
         session_secret: [7; 32],
+        credentials_file: std::path::PathBuf::new(),
+        public_domain: None,
         session_ttl: Duration::from_secs(3600),
         cookie_secure: false,
         require_auth_sub: false,
@@ -293,6 +295,70 @@ async fn login_uses_matching_csrf_cookie_and_signed_session() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+}
+
+#[tokio::test]
+async fn web_password_change_invalidates_old_sessions() {
+    let app = app(true);
+    let response = app
+        .clone()
+        .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let body = text(response).await;
+    let marker = "name=\"csrf_token\" value=\"";
+    let start = body.find(marker).unwrap() + marker.len();
+    let form_csrf = &body[start..body[start..].find('"').unwrap() + start];
+
+    let mut request = Request::builder()
+        .method("POST")
+        .uri("/mm-login")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header(header::COOKIE, format!("cf_sub_csrf={form_csrf}"))
+        .body(Body::from(format!(
+            "password=secret&csrf_token={form_csrf}"
+        )))
+        .unwrap();
+    request.extensions_mut().insert(ConnectInfo(
+        "127.0.0.1:12345".parse::<SocketAddr>().unwrap(),
+    ));
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let session = cookie(response.headers(), "cf_sub_session").unwrap();
+    let csrf = cookie(response.headers(), "cf_sub_csrf").unwrap();
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/password")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header(
+                    header::COOKIE,
+                    format!("cf_sub_session={session}; cf_sub_csrf={csrf}"),
+                )
+                .body(Body::from(format!(
+                    "new_password=new-secret&csrf_token={csrf}"
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/status")
+                .header(header::COOKIE, format!("cf_sub_session={session}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

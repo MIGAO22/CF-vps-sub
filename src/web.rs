@@ -32,6 +32,36 @@ pub fn home_page(config: &Config, password_enabled: bool, csrf_token: &str) -> S
             ),
         )
         .replace(
+            "__PASSWORD_ENABLED__",
+            if password_enabled { "true" } else { "false" },
+        )
+        .replace("__VERSION__", env!("CARGO_PKG_VERSION"))
+        .replace("__SERVER_PORT__", &config.port.to_string())
+        .replace(
+            "__BASE_PATH_DISPLAY__",
+            &escape_attribute(&config.root_path()),
+        )
+        .replace(
+            "__SSL_DOMAIN__",
+            &escape_attribute(config.public_domain.as_deref().unwrap_or("未配置")),
+        )
+        .replace(
+            "__COOKIE_SECURE__",
+            if config.cookie_secure {
+                "开启"
+            } else {
+                "关闭"
+            },
+        )
+        .replace(
+            "__REQUIRE_AUTH_SUB__",
+            if config.require_auth_sub {
+                "开启"
+            } else {
+                "关闭"
+            },
+        )
+        .replace(
             "__AUTH_CONTROLS__",
             if password_enabled { AUTH_CONTROLS } else { "" },
         )

@@ -11,7 +11,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --home-dir /var/lib/cf-vps-sub --shell /usr/sbin/nologin cf-vps-sub \
-    && install -d -o cf-vps-sub -g cf-vps-sub /var/lib/cf-vps-sub
+    && install -d -m 0700 -o cf-vps-sub -g cf-vps-sub /var/lib/cf-vps-sub
 COPY --from=builder /build/target/release/cf-vps-sub /usr/local/bin/cf-vps-sub
 COPY assets/qrcode.LICENSE /usr/share/doc/cf-vps-sub/qrcode.LICENSE
 USER cf-vps-sub

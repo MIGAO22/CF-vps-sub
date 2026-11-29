@@ -1,3 +1,4 @@
+use crate::update::UpdateChecker;
 use crate::{
     auth::{Auth, CSRF_COOKIE, LoginGate, append_set_cookie, cookie_value},
     config::Config,
@@ -5,7 +6,7 @@ use crate::{
     fetch::{Fetcher, decode_text},
     options::Options,
     sources::{Sources, parse_address_text},
-    subscription, web,
+    subscription, update, web,
 };
 use axum::{
     Router,
@@ -28,14 +29,18 @@ pub struct AppState {
     pub fetcher: Fetcher,
     pub sources: Sources,
     pub auth: Auth,
+    pub update_checker: UpdateChecker,
 }
 
 impl AppState {
     pub fn new(config: Arc<Config>) -> anyhow::Result<Self> {
         let fetcher = Fetcher::new(config.upstream_timeout, config.max_response_bytes)?;
+        let auth = Auth::new(config.clone())?;
+        let update_checker = UpdateChecker::new(fetcher.clone());
         Ok(Self {
             sources: Sources::new(config.clone(), fetcher.clone()),
-            auth: Auth::new(config.clone()),
+            auth,
+            update_checker,
             config,
             fetcher,
         })
@@ -50,6 +55,8 @@ pub fn router(state: AppState) -> Router {
         .route("/mm-login", get(login_form).post(login))
         .route("/mm-logout", post(logout))
         .route("/api/status", get(status))
+        .route("/api/update", get(check_update))
+        .route("/api/password", post(change_password))
         .route("/test-optimize-api", post(test_optimize_api))
         .route("/test-vps789", post(test_vps789))
         .route("/test-bestproxy", post(test_bestproxy))
@@ -129,7 +136,7 @@ pub fn router(state: AppState) -> Router {
 }
 
 async fn home(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let password_enabled = state.config.password_enabled();
+    let password_enabled = state.auth.password_enabled();
     if password_enabled && !state.auth.is_authed(&headers) {
         return login_form(State(state), headers).await;
     }
@@ -154,7 +161,7 @@ async fn home(State(state): State<AppState>, headers: HeaderMap) -> Response {
 }
 
 async fn login_form(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if !state.config.password_enabled() {
+    if !state.auth.password_enabled() {
         return AppError::not_found("登录未启用").into_response();
     }
     if state.auth.is_authed(&headers) {
@@ -187,7 +194,7 @@ async fn login(
     headers: HeaderMap,
     Form(form): Form<LoginForm>,
 ) -> Response {
-    if !state.config.password_enabled() {
+    if !state.auth.password_enabled() {
         return AppError::not_found("登录未启用").into_response();
     }
     if form.password.len() > 1024 {
@@ -235,7 +242,7 @@ async fn logout(
     headers: HeaderMap,
     Form(form): Form<CsrfForm>,
 ) -> Response {
-    if !state.config.password_enabled() {
+    if !state.auth.password_enabled() {
         return AppError::not_found("登录未启用").into_response();
     }
     if !state
@@ -310,10 +317,45 @@ async fn status(State(state): State<AppState>, headers: HeaderMap) -> AppResult<
             "max_response_bytes": state.config.max_response_bytes,
         },
         "auth": {
-            "password_enabled": state.config.password_enabled(),
+            "password_enabled": state.auth.password_enabled(),
             "subscription_requires_auth": state.config.require_auth_sub,
         },
     })))
+}
+
+async fn check_update(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Response> {
+    require_admin(&state, &headers)?;
+    let info = state.update_checker.check().await?;
+    Ok(web::json_response(json!(info)))
+}
+
+#[derive(Debug, Deserialize)]
+struct PasswordForm {
+    csrf_token: String,
+    new_password: String,
+}
+
+async fn change_password(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Form(form): Form<PasswordForm>,
+) -> AppResult<Response> {
+    require_admin(&state, &headers)?;
+    require_csrf(
+        &state,
+        &headers,
+        &CsrfForm {
+            csrf_token: form.csrf_token,
+        },
+    )?;
+    if form.new_password.len() < 8 || form.new_password.len() > 1024 {
+        return Err(AppError::bad_request("密码长度必须在 8-1024 个字符之间"));
+    }
+    state
+        .auth
+        .change_password(&form.new_password)
+        .map_err(|error| AppError::internal(error))?;
+    Ok(web::json_response(json!({ "ok": true })))
 }
 
 async fn test_optimize_api(
@@ -390,7 +432,7 @@ async fn not_found(uri: Uri) -> Response {
 }
 
 fn require_admin(state: &AppState, headers: &HeaderMap) -> AppResult<()> {
-    if !state.config.password_enabled() || !state.auth.is_authed(headers) {
+    if !state.auth.password_enabled() || !state.auth.is_authed(headers) {
         return Err(AppError::not_found("调试接口未启用"));
     }
     Ok(())

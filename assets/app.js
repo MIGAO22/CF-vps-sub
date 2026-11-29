@@ -185,6 +185,72 @@
             window.scrollTo({ top: 0, behavior: 'smooth' });
         }
 
+        async function checkUpdate() {
+            const status = document.getElementById('updateStatus');
+            if (!status) return;
+            status.textContent = '正在检查最新 Release…';
+            try {
+                const response = await fetch('api/update', { credentials: 'same-origin', headers: { 'Accept': 'application/json' } });
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || '检查失败');
+                status.textContent = data.update_available
+                    ? `发现新版本 ${data.latest}，当前为 ${data.current}。请运行 sudo c 并选择 12 更新。`
+                    : `当前已是最新版本 ${data.current}。`;
+            } catch (error) {
+                status.textContent = '检查更新失败：' + error.message;
+            }
+        }
+
+        async function changePassword() {
+            const status = document.getElementById('passwordStatus');
+            const enabled = document.querySelector('meta[name="password-enabled"]');
+            if (enabled && enabled.content !== 'true') {
+                if (status) status.textContent = '当前未启用密码，请先运行 sudo c 并选择 8 设置密码。';
+                return;
+            }
+            const first = document.getElementById('newPassword').value;
+            const second = document.getElementById('confirmPassword').value;
+            if (!first || first !== second) {
+                if (status) status.textContent = '两次密码不一致或密码为空。';
+                return;
+            }
+            if (first.length < 8) {
+                if (status) status.textContent = '密码至少需要 8 个字符。';
+                return;
+            }
+            try {
+                const response = await fetch('api/password', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: new URLSearchParams({
+                        csrf_token: document.querySelector('meta[name="csrf-token"]').content,
+                        new_password: first
+                    })
+                });
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || '修改失败');
+                if (status) status.textContent = '密码已更新，正在返回登录页…';
+                setTimeout(function () { window.location.href = (document.querySelector('meta[name="base-path"]').content || '') + '/'; }, 800);
+            } catch (error) {
+                if (status) status.textContent = '修改失败：' + error.message;
+            }
+        }
+
+        function copyUpdateCommand() {
+            const text = 'sudo c';
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(text).catch(function () {});
+                return;
+            }
+            const textarea = document.createElement('textarea');
+            textarea.value = text;
+            document.body.appendChild(textarea);
+            textarea.select();
+            document.execCommand('copy');
+            document.body.removeChild(textarea);
+        }
+
         function applyDefaultSources() {
             var ipMeta = document.querySelector('meta[name="default-ip-sources"]');
             var domainMeta = document.querySelector('meta[name="default-domain-sources"]');

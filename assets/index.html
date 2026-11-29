@@ -11,6 +11,7 @@
     <meta name="default-ip-sources" content="__DEFAULT_IP_SOURCES__">
     <meta name="default-domain-sources" content="__DEFAULT_DOMAIN_SOURCES__">
     <meta name="ip-source-options" content="__IP_SOURCE_OPTIONS__">
+    <meta name="password-enabled" content="__PASSWORD_ENABLED__">
     <title>CF VPS 订阅</title>
     <link rel="stylesheet" href="assets/app.css">
 </head>
@@ -50,43 +51,7 @@
                     <input type="text" id="customPath" placeholder="留空则使用默认路径 /" value="/">
                     <small id="pathDesc" class="field-help">自定义 WebSocket 路径，例如：/v2ray 或 /</small>
                 </div>
-            </div>
 
-            <div class="card">
-                <div class="form-group">
-                    <label>客户端选择</label>
-                    <div class="client-grid">
-                        <button type="button" class="client-btn" data-action="generateClientLink" data-args="[&quot;clash&quot;,&quot;CLASH&quot;]">CLASH</button>
-                        <button type="button" class="client-btn" data-action="generateClientLink" data-args="[&quot;clash&quot;,&quot;STASH&quot;]">STASH</button>
-                        <button type="button" class="client-btn" data-action="generateClientLink" data-args="[&quot;surge&quot;,&quot;SURGE&quot;]">SURGE</button>
-                        <button type="button" class="client-btn" data-action="generateClientLink" data-args="[&quot;sing-box&quot;,&quot;SING-BOX&quot;]">SING-BOX</button>
-                        <button type="button" class="client-btn" data-action="generateClientLink" data-args="[&quot;loon&quot;,&quot;LOON&quot;]">LOON</button>
-                        <button type="button" class="client-btn" data-action="generateClientLink" data-args="[&quot;quanx&quot;,&quot;QUANTUMULT X&quot;]">QUANTUMULT X</button>
-                        <button type="button" class="client-btn" data-action="generateClientLink" data-args="[&quot;v2ray&quot;,&quot;V2RAY&quot;]">V2RAY</button>
-                        <button type="button" class="client-btn" data-action="generateClientLink" data-args="[&quot;v2ray&quot;,&quot;V2RAYNG&quot;]">V2RAYNG</button>
-                        <button type="button" class="client-btn" data-action="generateClientLink" data-args="[&quot;v2ray&quot;,&quot;NEKORAY&quot;]">NEKORAY</button>
-                        <button type="button" class="client-btn" data-action="generateClientLink" data-args="[&quot;v2ray&quot;,&quot;Shadowrocket&quot;]">Shadowrocket</button>
-                    </div>
-                </div>
-                <div class="result-url" id="clientSubscriptionUrl"></div>
-                <div id="nodeCountPreview"></div>
-                <div id="qrCodeContainer">
-                    <div class="qr-tip">扫码快速添加订阅</div>
-                    <div id="qrCode"></div>
-                </div>
-                <button class="copy-btn" id="copyUrlBtn" style="display: none;" data-action="copySubscriptionUrl" data-args="[]">复制链接</button>
-            </div>
-
-            <div class="hint-card">
-                <div class="hint-title">使用提示</div>
-                ① 先在“设置”页选择协议、传输、优选 IP/域名来源和端口；<br>
-                ② 回到主页填写域名与 UUID/Password，再选择客户端生成订阅；<br>
-                ③ 订阅路径中的 UUID/Password 即访问凭据，请勿分享给不可信平台。
-            </div>
-        </div>
-
-        <div class="page" id="settingsPage" role="tabpanel" aria-labelledby="settingsTab" hidden>
-            <div class="card settings-card">
                 <div class="settings-section">
                     <div class="list-item" data-action="toggleSwitch" data-args="[&quot;switchDomain&quot;]">
                         <div>
@@ -212,6 +177,92 @@
                         <label for="customConvertUrl">自定义订阅转换地址（可选）</label>
                         <input type="text" id="customConvertUrl" placeholder="留空则使用 CF_SUB_CONVERTER_URL 配置的转换地址" value="__CONVERTER_URL__">
                         <small class="field-help">可在 VPS 环境变量 CF_SUB_CONVERTER_URL 中配置默认订阅转换地址。</small>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="form-group">
+                    <label>客户端选择</label>
+                    <div class="client-grid">
+                        <button type="button" class="client-btn" data-action="generateClientLink" data-args="[&quot;clash&quot;,&quot;CLASH&quot;]">CLASH</button>
+                        <button type="button" class="client-btn" data-action="generateClientLink" data-args="[&quot;clash&quot;,&quot;STASH&quot;]">STASH</button>
+                        <button type="button" class="client-btn" data-action="generateClientLink" data-args="[&quot;surge&quot;,&quot;SURGE&quot;]">SURGE</button>
+                        <button type="button" class="client-btn" data-action="generateClientLink" data-args="[&quot;sing-box&quot;,&quot;SING-BOX&quot;]">SING-BOX</button>
+                        <button type="button" class="client-btn" data-action="generateClientLink" data-args="[&quot;loon&quot;,&quot;LOON&quot;]">LOON</button>
+                        <button type="button" class="client-btn" data-action="generateClientLink" data-args="[&quot;quanx&quot;,&quot;QUANTUMULT X&quot;]">QUANTUMULT X</button>
+                        <button type="button" class="client-btn" data-action="generateClientLink" data-args="[&quot;v2ray&quot;,&quot;V2RAY&quot;]">V2RAY</button>
+                        <button type="button" class="client-btn" data-action="generateClientLink" data-args="[&quot;v2ray&quot;,&quot;V2RAYNG&quot;]">V2RAYNG</button>
+                        <button type="button" class="client-btn" data-action="generateClientLink" data-args="[&quot;v2ray&quot;,&quot;NEKORAY&quot;]">NEKORAY</button>
+                        <button type="button" class="client-btn" data-action="generateClientLink" data-args="[&quot;v2ray&quot;,&quot;Shadowrocket&quot;]">Shadowrocket</button>
+                    </div>
+                </div>
+                <div class="result-url" id="clientSubscriptionUrl"></div>
+                <div id="nodeCountPreview"></div>
+                <div id="qrCodeContainer">
+                    <div class="qr-tip">扫码快速添加订阅</div>
+                    <div id="qrCode"></div>
+                </div>
+                <button class="copy-btn" id="copyUrlBtn" style="display: none;" data-action="copySubscriptionUrl" data-args="[]">复制链接</button>
+            </div>
+
+            <div class="hint-card">
+                <div class="hint-title">使用提示</div>
+                ① 所有订阅选项都在本页，可按需多选优选 IP/域名来源；<br>
+                ② 服务端口、访问路径、默认来源、密码和版本更新请到“设置”页或 SSH 菜单管理；<br>
+                ③ 订阅路径中的 UUID/Password 即访问凭据，请勿分享给不可信平台。
+            </div>
+        </div>
+
+        <div class="page" id="settingsPage" role="tabpanel" aria-labelledby="settingsTab" hidden>
+            <div class="card settings-card">
+                <div class="settings-section">
+                    <h2 class="section-title">版本与更新</h2>
+                    <div class="settings-row"><span>当前版本</span><strong>__VERSION__</strong></div>
+                    <div class="settings-actions">
+                        <button type="button" class="client-btn" data-action="checkUpdate">检查更新</button>
+                        <a class="client-btn" href="https://github.com/MIGAO22/CF-vps-sub/releases/latest" target="_blank" rel="noopener noreferrer">GitHub Releases</a>
+                        <button type="button" class="client-btn" data-action="copyUpdateCommand">复制更新命令</button>
+                    </div>
+                    <div class="status-box" id="updateStatus">点击“检查更新”查询最新 Release。</div>
+                    <p class="settings-help">实际更新请在 SSH 执行 <code>sudo c</code>，再选择 <code>12) 更新</code>。网页不会直接修改 VPS 系统文件。</p>
+                </div>
+
+                <div class="settings-section">
+                    <h2 class="section-title">登录密码</h2>
+                    <div class="form-group">
+                        <label for="newPassword">新密码</label>
+                        <input type="password" id="newPassword" autocomplete="new-password" placeholder="至少 8 个字符">
+                    </div>
+                    <div class="form-group">
+                        <label for="confirmPassword">确认密码</label>
+                        <input type="password" id="confirmPassword" autocomplete="new-password" placeholder="再次输入新密码">
+                    </div>
+                    <div class="settings-actions">
+                        <button type="button" class="client-btn" data-action="changePassword">保存新密码</button>
+                    </div>
+                    <div class="status-box" id="passwordStatus">修改后当前登录会话会失效，需要重新登录。</div>
+                </div>
+
+                <div class="settings-section">
+                    <h2 class="section-title">服务设置</h2>
+                    <div class="settings-row"><span>对外端口</span><strong>__SERVER_PORT__</strong></div>
+                    <div class="settings-row"><span>访问路径</span><strong>__BASE_PATH_DISPLAY__</strong></div>
+                    <div class="settings-row"><span>默认优选 IP 来源</span><strong class="wide-value">__DEFAULT_IP_SOURCES__</strong></div>
+                    <div class="settings-row"><span>默认优选域名来源</span><strong class="wide-value">__DEFAULT_DOMAIN_SOURCES__</strong></div>
+                    <div class="settings-row"><span>订阅转换地址</span><strong class="wide-value">__CONVERTER_URL__</strong></div>
+                    <div class="settings-row"><span>SSL 域名/IP</span><strong>__SSL_DOMAIN__</strong></div>
+                    <div class="settings-row"><span>安全 Cookie</span><strong>__COOKIE_SECURE__</strong></div>
+                    <div class="settings-row"><span>订阅需要登录</span><strong>__REQUIRE_AUTH_SUB__</strong></div>
+                    <p class="settings-help">这些服务级配置可在 SSH 执行 <code>sudo c</code>，使用 7、9、10、11、14 对应选项修改。</p>
+                </div>
+
+                <div class="settings-section">
+                    <h2 class="section-title">快捷入口</h2>
+                    <div class="settings-actions">
+                        <a class="client-btn" href="health" target="_blank" rel="noopener noreferrer">健康检查</a>
+                        <a class="client-btn" href="https://github.com/MIGAO22/CF-vps-sub" target="_blank" rel="noopener noreferrer">GitHub 项目</a>
+                        <button type="button" class="client-btn" data-action="copyUpdateCommand">复制 sudo c</button>
                     </div>
                 </div>
             </div>
