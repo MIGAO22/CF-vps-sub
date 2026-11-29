@@ -626,8 +626,7 @@ fn render_clash(nodes: &[Node]) -> AppResult<String> {
         YamlValue::String("rules".into()),
         YamlValue::Sequence(rules),
     );
-    let mut yaml =
-        serde_yaml::to_string(&config).map_err(|error| crate::error::AppError::internal(error))?;
+    let mut yaml = serde_yaml::to_string(&config).map_err(crate::error::AppError::internal)?;
     if yaml.starts_with("---\n") {
         yaml = yaml.replacen("---\n", "", 1);
     }

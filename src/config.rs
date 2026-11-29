@@ -68,6 +68,10 @@ impl Config {
 
         let password = env_value("CF_SUB_PASSWORD")?.filter(|value| !value.is_empty());
         let password_digest = password.map(|value| Sha256::digest(value.as_bytes()).into());
+        let require_auth_sub = env_bool("CF_SUB_REQUIRE_AUTH_SUB", false)?;
+        if require_auth_sub && password_digest.is_none() {
+            bail!("CF_SUB_REQUIRE_AUTH_SUB=true 时必须同时设置 CF_SUB_PASSWORD");
+        }
         let session_secret = match env_value("CF_SUB_SESSION_SECRET")? {
             Some(value) if !value.is_empty() => {
                 if value.len() < 32 {
@@ -108,6 +112,10 @@ impl Config {
         if max_login_attempts == 0 {
             bail!("CF_SUB_MAX_LOGIN_ATTEMPTS 必须大于 0");
         }
+        let login_lockout_secs = env_parse("CF_SUB_LOGIN_LOCKOUT_SECS", 300)?;
+        if login_lockout_secs == 0 {
+            bail!("CF_SUB_LOGIN_LOCKOUT_SECS 必须大于 0");
+        }
         let vless_version =
             env_value("CF_SUB_VLESS_VERSION")?.unwrap_or_else(|| "20240405".to_string());
         if vless_version.len() > 64 || vless_version.chars().any(char::is_control) {
@@ -121,7 +129,7 @@ impl Config {
             session_secret,
             session_ttl: Duration::from_secs(session_ttl_hours * 3600),
             cookie_secure: env_bool("CF_SUB_COOKIE_SECURE", false)?,
-            require_auth_sub: env_bool("CF_SUB_REQUIRE_AUTH_SUB", false)?,
+            require_auth_sub,
             trust_proxy: env_bool("CF_SUB_TRUST_PROXY", false)?,
             allow_legacy_sources: env_bool("CF_SUB_ALLOW_LEGACY_SOURCES", true)?,
             converter_url,
@@ -133,7 +141,7 @@ impl Config {
             vps789_cache_ttl: Duration::from_secs(env_parse("CF_SUB_VPS789_CACHE_TTL_SECS", 600)?),
             login_delay_after,
             max_login_attempts,
-            login_lockout: Duration::from_secs(env_parse("CF_SUB_LOGIN_LOCKOUT_SECS", 300)?),
+            login_lockout: Duration::from_secs(login_lockout_secs),
             dynamic_api,
             dynamic_token: env_value("CF_SUB_DYNAMIC_TOKEN")?
                 .unwrap_or_else(|| DEFAULT_DYNAMIC_TOKEN.to_string()),

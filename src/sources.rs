@@ -549,7 +549,7 @@ impl Sources {
         }
         if value.contains('\n') {
             let tokens = value
-                .split(|ch| matches!(ch, '\t' | '\r' | '\n' | ',' | '"' | '\''))
+                .split(['\t', '\r', '\n', ',', '"', '\''])
                 .map(str::trim)
                 .filter(|token| !token.is_empty());
             let mut urls = Vec::new();
@@ -640,21 +640,19 @@ pub fn parse_address_line(line: &str) -> Option<SourceEntry> {
         let port = if rest.is_empty() {
             None
         } else {
-            rest.strip_prefix(':')?.parse().ok()
+            Some(
+                rest.strip_prefix(':')?
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|value| *value > 0)?,
+            )
         };
         (host, port)
     } else if host_part.parse::<IpAddr>().is_ok() {
         (host_part, None)
     } else if let Some((host, port)) = host_part.rsplit_once(':') {
-        if port
-            .parse::<u16>()
-            .ok()
-            .filter(|value| *value > 0)
-            .is_none()
-        {
-            return None;
-        }
-        (host, Some(port.parse().ok()?))
+        let port = port.parse::<u16>().ok().filter(|value| *value > 0)?;
+        (host, Some(port))
     } else {
         (host_part, None)
     };
