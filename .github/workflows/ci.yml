@@ -31,6 +31,13 @@ jobs:
           key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-
       - run: cargo fmt --all -- --check
+      - name: Check deployment scripts
+        run: |
+          sh -n deploy.sh
+          sh -n deploy/install.sh
+          sh deploy.sh --help >/dev/null
+          if sh deploy.sh --port 0 >/dev/null 2>&1; then exit 1; fi
+          if sh deploy.sh --port 65536 >/dev/null 2>&1; then exit 1; fi
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --all-targets --locked
       - run: cargo build --release --locked --bin cf-vps-sub

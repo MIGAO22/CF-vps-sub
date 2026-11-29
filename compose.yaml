@@ -4,8 +4,11 @@ services:
     container_name: cf-vps-sub
     restart: unless-stopped
     env_file: .env
+    environment:
+      CF_SUB_HOST: 0.0.0.0
+      CF_SUB_PORT: "3000"
     ports:
-      - "127.0.0.1:${CF_SUB_PORT:-3000}:3000"
+      - "127.0.0.1:${CF_SUB_PORT:-6699}:3000"
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=16m

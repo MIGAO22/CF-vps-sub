@@ -12,7 +12,7 @@ const DEFAULT_DYNAMIC_SECRET: &str = "70cloudflareapikey";
 pub struct Cli {
     #[arg(long, env = "CF_SUB_HOST", default_value = "0.0.0.0")]
     pub host: IpAddr,
-    #[arg(long, env = "CF_SUB_PORT", default_value_t = 3000)]
+    #[arg(long, env = "CF_SUB_PORT", default_value_t = 6699)]
     pub port: u16,
     #[arg(long, env = "CF_SUB_CONFIG")]
     pub config: Option<PathBuf>,
@@ -200,6 +200,12 @@ fn validate_http_url(value: &str, name: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_port_is_6699() {
+        let cli = Cli::try_parse_from(["cf-vps-sub"]).unwrap();
+        assert_eq!(cli.port, 6699);
+    }
 
     #[test]
     fn rejects_zero_port_and_empty_limits() {

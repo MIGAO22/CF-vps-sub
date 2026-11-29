@@ -47,7 +47,7 @@ jobs:
           package="cf-vps-sub-${{ matrix.target }}"
           mkdir -p "dist/$package"
           cp "target/${{ matrix.target }}/release/cf-vps-sub" "dist/$package/"
-          cp .env.example README.md assets/qrcode.LICENSE "dist/$package/"
+          cp .env.example README.md deploy.sh assets/qrcode.LICENSE "dist/$package/"
           mkdir -p "dist/$package/deploy"
           cp deploy/cf-vps-sub.service deploy/install.sh "dist/$package/deploy/"
           tar -C dist -czf "dist/$package.tar.gz" "$package"

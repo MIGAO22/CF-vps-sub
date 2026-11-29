@@ -37,5 +37,6 @@ chmod 0600 "$ENV_FILE"
 install -m 0644 "$ROOT_DIR/deploy/cf-vps-sub.service" "$UNIT_FILE"
 
 systemctl daemon-reload
-systemctl enable --now cf-vps-sub
+systemctl enable cf-vps-sub
+systemctl restart cf-vps-sub
 systemctl --no-pager --full status cf-vps-sub

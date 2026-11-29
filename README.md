@@ -15,6 +15,34 @@
 
 ## 快速部署
 
+### 一键部署（推荐）
+
+适用于使用 systemd 的 Linux VPS，自动识别 x86_64/aarch64，下载 Release、校验 SHA256、生成管理密码和会话密钥，并安装启动服务。默认对外端口为 `6699`：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/MIGAO22/CF-vps-sub/main/deploy.sh -o /tmp/cf-vps-sub-deploy.sh && sudo sh /tmp/cf-vps-sub-deploy.sh
+```
+
+自定义端口、密码或版本：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/MIGAO22/CF-vps-sub/main/deploy.sh -o /tmp/cf-vps-sub-deploy.sh && sudo sh /tmp/cf-vps-sub-deploy.sh --port 8888 --password 'your-strong-password' --version v0.1.1
+```
+
+也可以先下载脚本再执行：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/MIGAO22/CF-vps-sub/main/deploy.sh -o deploy.sh
+sudo sh deploy.sh --port 6699
+```
+
+部署完成后会打印访问地址和随机管理密码，配置保存在 `/etc/cf-vps-sub.env`。重复运行会保留已有密码和会话密钥；使用 `--port` 可修改端口。脚本不会自动修改防火墙，请按需放行 TCP 端口：
+
+```bash
+sudo ufw allow 6699/tcp
+# 或 firewalld: sudo firewall-cmd --permanent --add-port=6699/tcp && sudo firewall-cmd --reload
+```
+
 ### 二进制 + systemd
 
 下载与本机架构匹配的 Release 压缩包并校验 `SHA256SUMS`，然后：
@@ -30,13 +58,13 @@ sudo sh deploy/install.sh ./cf-vps-sub
 sudo systemctl status cf-vps-sub
 ```
 
-服务默认监听 `0.0.0.0:3000`。生产环境请放在 HTTPS 反向代理之后，并设置 `CF_SUB_COOKIE_SECURE=true`。
+服务默认监听 `0.0.0.0:6699`，可通过 `CF_SUB_PORT` 自定义。生产环境请放在 HTTPS 反向代理之后，并设置 `CF_SUB_COOKIE_SECURE=true`。
 
 Nginx 示例：
 
 ```nginx
 location / {
-    proxy_pass http://127.0.0.1:3000;
+    proxy_pass http://127.0.0.1:6699;
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -55,7 +83,7 @@ docker compose up -d --build
 docker compose logs -f
 ```
 
-Compose 默认只绑定到宿主机 `127.0.0.1`，便于配合反向代理。
+Compose 默认将宿主机的 `6699` 映射到容器内的 `3000`，并且只绑定到 `127.0.0.1`。修改 `.env` 中的 `CF_SUB_PORT` 即可自定义宿主机对外端口；直接运行镜像时容器默认监听 `6699`。
 
 ## 路由
 
@@ -117,6 +145,8 @@ curl 'https://your-vps.example.com/11111111-2222-3333-4444-555555555555/sub?doma
 
 完整配置见 [.env.example](.env.example)。常用项：
 
+- `CF_SUB_HOST`：监听地址，默认 `0.0.0.0`。
+- `CF_SUB_PORT`：服务端口，默认 `6699`；Compose 中同时作为宿主机对外端口。
 - `CF_SUB_PASSWORD`：管理页密码；留空表示开放管理页。
 - `CF_SUB_SESSION_SECRET`：会话签名密钥；留空则每次启动随机生成。
 - `CF_SUB_SESSION_TTL_HOURS`：登录有效期，默认 12 小时。
