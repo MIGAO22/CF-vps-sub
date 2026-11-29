@@ -10,14 +10,14 @@ use crate::{
 use axum::{
     Router,
     body::Body,
-    extract::{ConnectInfo, DefaultBodyLimit, Form, Path, Request, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Form, Path, State},
     http::{HeaderMap, StatusCode, Uri, header},
-    middleware::{self, Next},
-    response::Response,
+    middleware,
+    response::{IntoResponse, Response},
     routing::{get, post},
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{collections::HashMap, net::SocketAddr, sync::Arc, time::Duration};
 use tower_http::timeout::TimeoutLayer;
 
@@ -98,7 +98,10 @@ pub fn router(state: AppState) -> Router {
         .route("/{id}/sub", get(subscription))
         .fallback(not_found)
         .layer(DefaultBodyLimit::max(64 * 1024))
-        .layer(TimeoutLayer::new(Duration::from_secs(45)))
+        .layer(TimeoutLayer::with_status_code(
+            StatusCode::REQUEST_TIMEOUT,
+            Duration::from_secs(45),
+        ))
         .layer(middleware::from_fn(web::security_headers))
         .with_state(state)
 }

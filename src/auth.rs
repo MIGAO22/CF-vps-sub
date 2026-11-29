@@ -10,7 +10,7 @@ use rand::RngCore;
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use subtle::ConstantTimeEq;
@@ -23,7 +23,7 @@ type HmacSha256 = Hmac<Sha256>;
 #[derive(Debug, Clone)]
 pub struct Auth {
     config: std::sync::Arc<Config>,
-    limiter: LoginLimiter,
+    limiter: Arc<LoginLimiter>,
 }
 
 #[derive(Debug, Default)]
@@ -47,7 +47,7 @@ impl Auth {
     pub fn new(config: std::sync::Arc<Config>) -> Self {
         Self {
             config,
-            limiter: LoginLimiter::default(),
+            limiter: Arc::new(LoginLimiter::default()),
         }
     }
 
@@ -201,13 +201,12 @@ impl Auth {
         if !bool::from(signature.ct_eq(expected.as_slice())) {
             return false;
         }
-        let Ok(expires) = URL_SAFE_NO_PAD
+        let expires = URL_SAFE_NO_PAD
             .decode(payload)
+            .ok()
             .and_then(|bytes| String::from_utf8(bytes).ok())
             .and_then(|value| value.parse::<u64>().ok())
-        else {
-            return false;
-        };
+            .unwrap_or(0);
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -328,8 +327,8 @@ mod tests {
         assert!(constant_time_string_eq("same", "same"));
     }
 
-    #[test]
-    fn login_failures_eventually_lock() {
+    #[tokio::test]
+    async fn login_failures_eventually_lock() {
         let auth = Auth::new(config(1));
         let mut locked = false;
         for _ in 0..5 {

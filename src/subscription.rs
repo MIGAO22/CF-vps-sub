@@ -447,10 +447,10 @@ impl Node {
                     .collect::<Vec<_>>()
                     .join("&");
                 format!(
-                    "{scheme}://{}@{}:{port}?{query}#{}",
+                    "{scheme}://{}@{}:{}?{query}#{}",
                     self.user,
                     uri_address(&self.address),
-                    port = self.port,
+                    self.port,
                     fragment_encode(&self.name)
                 )
             }
@@ -506,11 +506,7 @@ struct VmessConfig<'a> {
 
 pub fn render(nodes: &[Node], target: Target) -> AppResult<(String, &'static str)> {
     match target {
-        Target::Base64 => Ok((
-            BASE64.encode(nodes.iter().map(Node::uri).collect::<Vec<_>>().join("\n")),
-            "text/plain; charset=utf-8",
-        )),
-        Target::Quantumult => Ok((
+        Target::Base64 | Target::Quantumult => Ok((
             BASE64.encode(nodes.iter().map(Node::uri).collect::<Vec<_>>().join("\n")),
             "text/plain; charset=utf-8",
         )),
@@ -520,50 +516,54 @@ pub fn render(nodes: &[Node], target: Target) -> AppResult<(String, &'static str
 }
 
 fn render_clash(nodes: &[Node]) -> AppResult<String> {
-    let names = unique_names(nodes.iter().map(|node| node.name.as_str()).collect());
+    let names = unique_names(nodes.iter().map(|node| node.name.as_str()));
     let mut proxies = Vec::new();
     for (node, name) in nodes.iter().zip(&names) {
         let mut proxy = Mapping::new();
-        insert(&mut proxy, "name", name);
+        insert(&mut proxy, "name", name.as_str());
         insert(&mut proxy, "type", protocol_name(node.protocol));
-        insert(&mut proxy, "server", &node.address);
+        insert(&mut proxy, "server", node.address.as_str());
         insert(&mut proxy, "port", node.port);
         match node.protocol {
             Protocol::Vless => {
-                insert(&mut proxy, "uuid", &node.user);
+                insert(&mut proxy, "uuid", node.user.as_str());
             }
             Protocol::Trojan => {
-                insert(&mut proxy, "password", &node.user);
+                insert(&mut proxy, "password", node.user.as_str());
             }
             Protocol::Vmess => {
-                insert(&mut proxy, "uuid", &node.user);
+                insert(&mut proxy, "uuid", node.user.as_str());
                 insert(&mut proxy, "alterId", 0);
                 insert(&mut proxy, "cipher", "auto");
             }
         }
         insert(&mut proxy, "tls", node.tls);
         if node.tls {
-            insert(&mut proxy, "servername", &node.domain);
+            insert(&mut proxy, "servername", node.domain.as_str());
             insert(&mut proxy, "client-fingerprint", "chrome");
         }
         insert(&mut proxy, "network", transport_name(node.transport));
         let mut opts = Mapping::new();
         match node.transport {
             Transport::Grpc => {
-                insert(&mut opts, "grpc-service-name", &node.grpc_service_name);
+                insert(
+                    &mut opts,
+                    "grpc-service-name",
+                    node.grpc_service_name.as_str(),
+                );
             }
             Transport::Ws => {
-                insert(&mut opts, "path", &node.path);
+                insert(&mut opts, "path", node.path.as_str());
                 let mut headers = Mapping::new();
-                insert(&mut headers, "Host", &node.domain);
+                insert(&mut headers, "Host", node.domain.as_str());
                 opts.insert(
                     YamlValue::String("headers".into()),
                     YamlValue::Mapping(headers),
                 );
             }
             Transport::Xhttp => {
-                insert(&mut opts, "path", &node.path);
-                insert(&mut opts, "host", &node.domain);
+                insert(&mut opts, "path", node.path.as_str());
+                insert(&mut opts, "host", node.domain.as_str());
                 insert(&mut opts, "mode", "auto");
             }
         }
@@ -620,7 +620,7 @@ fn render_clash(nodes: &[Node]) -> AppResult<String> {
         "MATCH,PROXY",
     ]
     .into_iter()
-    .map(YamlValue::String)
+    .map(|rule| YamlValue::String(rule.to_string()))
     .collect();
     config.insert(
         YamlValue::String("rules".into()),
@@ -635,7 +635,7 @@ fn render_clash(nodes: &[Node]) -> AppResult<String> {
 }
 
 fn render_surge(nodes: &[Node]) -> String {
-    let names = unique_names(nodes.iter().map(|node| node.name.as_str()).collect());
+    let names = unique_names(nodes.iter().map(|node| node.name.as_str()));
     let mut output = String::from("[Proxy]\n");
     for (node, name) in nodes.iter().zip(&names) {
         let name = surge_value(name);
@@ -683,7 +683,7 @@ fn render_surge(nodes: &[Node]) -> String {
     output
 }
 
-fn insert<'a, T>(mapping: &mut Mapping, key: &str, value: T)
+fn insert<T>(mapping: &mut Mapping, key: &str, value: T)
 where
     YamlValue: From<T>,
 {
@@ -881,7 +881,7 @@ mod tests {
     fn grpc_ignores_source_port_and_adds_ech() {
         let mut opts = options();
         opts.transport = Transport::Grpc;
-        opts.grpc_port_mode = "both";
+        opts.grpc_port_mode = "both".to_string();
         opts.ech = Some("ech.example.com+https://dns.example/dns".into());
         let mut item = entry();
         item.port = Some(2053);

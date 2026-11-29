@@ -82,7 +82,7 @@ pub enum FetchError {
     Request(#[source] reqwest::Error),
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Fetcher {
     client: Client,
     timeout: Duration,
@@ -118,7 +118,6 @@ impl Fetcher {
         let mut current = Url::parse(url).map_err(|_| FetchError::InvalidUrl("无法解析".into()))?;
         for redirect in 0..=MAX_REDIRECTS {
             validate_url(&current)?;
-            let host = current.host_str().unwrap_or_default();
             let response = self
                 .client
                 .request(Method::GET, current.clone())
@@ -255,7 +254,7 @@ fn is_public_v4(ip: Ipv4Addr) -> bool {
         && !ip.is_multicast()
         && !ip.is_broadcast()
         && !ip.is_documentation()
-        && !BLOCKED_V4.iter().any(|net| net.contains(&ip))
+        && !BLOCKED_V4.iter().any(|net| net.contains(&IpAddr::V4(ip)))
 }
 
 fn is_public_v6(ip: Ipv6Addr) -> bool {
@@ -267,7 +266,7 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
         && !ip.is_unique_local()
         && !ip.is_unicast_link_local()
         && !ip.is_multicast()
-        && !BLOCKED_V6.iter().any(|net| net.contains(&ip))
+        && !BLOCKED_V6.iter().any(|net| net.contains(&IpAddr::V6(ip)))
 }
 
 pub fn decode_text(bytes: &[u8]) -> String {

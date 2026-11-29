@@ -250,10 +250,7 @@ impl Options {
                 || ech_domain.len() > 253
                 || ech_domain.chars().any(char::is_control)
                 || dns.len() > 2048
-                || !matches!(
-                    url::Url::parse(dns).map(|url| url.scheme()),
-                    Ok("http" | "https")
-                )
+                || !url::Url::parse(dns).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
             {
                 return Err(AppError::bad_request("ECH 参数无效"));
             }

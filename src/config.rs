@@ -98,7 +98,7 @@ impl Config {
         if upstream_timeout_secs == 0 {
             bail!("CF_SUB_UPSTREAM_TIMEOUT_SECS 必须大于 0");
         }
-        let max_response_mb = env_parse("CF_SUB_MAX_RESPONSE_MB", 4)?;
+        let max_response_mb: usize = env_parse("CF_SUB_MAX_RESPONSE_MB", 4)?;
         let max_response_bytes = max_response_mb
             .checked_mul(1024 * 1024)
             .filter(|value| *value > 0)

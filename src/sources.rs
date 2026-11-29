@@ -3,6 +3,7 @@ use crate::{
     fetch::{FetchError, Fetcher, decode_text, header_map},
     options::{DEFAULT_IP_URL, IpSource, IspFilters, Options},
 };
+use md5::Digest as Md5Digest;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -61,7 +62,7 @@ pub struct Sources {
     vps789: Arc<Vps789Cache>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Clone)]
 pub struct Attempt {
     pub attempt: u8,
     pub ms: u128,
@@ -93,6 +94,7 @@ pub struct Vps789Status {
     pub age_secs: Option<u64>,
 }
 
+#[derive(Debug)]
 struct CacheInner {
     data: Option<Value>,
     fetched_at: Option<Instant>,
@@ -228,7 +230,7 @@ impl Vps789Cache {
             let _ = self.changed.send_replace(1);
             (Some(data), "live")
         } else {
-            let inner = self.inner.lock().await;
+            let mut inner = self.inner.lock().await;
             let data = inner.data.clone();
             inner.inflight = false;
             drop(inner);
@@ -283,7 +285,7 @@ impl Sources {
         let mut batches = Vec::new();
         let mut total = 0usize;
         let mut truncated = false;
-        let mut push = |entries: Vec<SourceEntry>, legacy: bool| {
+        let mut push = |mut entries: Vec<SourceEntry>, legacy: bool| {
             if entries.is_empty() {
                 return;
             }
@@ -479,10 +481,13 @@ impl Sources {
             .unwrap_or_default()
             .as_millis()
             .to_string();
-        let inner = format!("{:x}", md5::compute(self.config.dynamic_token.as_bytes()));
+        let inner = format!(
+            "{:x}",
+            md5::Md5::digest(self.config.dynamic_token.as_bytes())
+        );
         let key = format!(
             "{:x}",
-            md5::compute(format!("{inner}{}{time}", self.config.dynamic_secret).as_bytes())
+            md5::Md5::digest(format!("{inner}{}{time}", self.config.dynamic_secret).as_bytes())
         );
         let mut url = url::Url::parse(&self.config.dynamic_api)
             .map_err(|_| FetchError::InvalidUrl("dynamic API 无效".into()))?;
@@ -511,7 +516,7 @@ impl Sources {
             {
                 continue;
             }
-            let Some(info) = groups.get(key).and_then(|group| group.info.as_ref()) else {
+            let Some(info) = groups.get(key).map(|group| &group.info) else {
                 continue;
             };
             let mut index = 0usize;
@@ -638,7 +643,7 @@ pub fn parse_address_line(line: &str) -> Option<SourceEntry> {
             rest.strip_prefix(':')?.parse().ok()
         };
         (host, port)
-    } else if let Ok(ip) = host_part.parse::<IpAddr>() {
+    } else if host_part.parse::<IpAddr>().is_ok() {
         (host_part, None)
     } else if let Some((host, port)) = host_part.rsplit_once(':') {
         if port
@@ -674,11 +679,7 @@ fn parse_proxy_link(line: &str) -> Option<SourceEntry> {
             .find(|(key, _)| key == "port")
             .and_then(|(_, value)| value.parse().ok())
     });
-    let remark = if url.fragment().is_some() {
-        Some(url.fragment().unwrap_or_default().to_string())
-    } else {
-        None
-    };
+    let remark = url.fragment().map(str::to_string);
     Some(SourceEntry {
         ip: host,
         port,
@@ -801,7 +802,7 @@ pub fn parse_bestproxy_text(text: &str) -> Vec<SourceEntry> {
             Some((ip, region)) => (ip.trim(), region.trim()),
             None => (line, ""),
         };
-        let Ok(ip) = normalize_host(ip)
+        let Some(ip) = normalize_host(ip)
             .ok()
             .and_then(|value| value.parse::<IpAddr>().ok())
         else {
