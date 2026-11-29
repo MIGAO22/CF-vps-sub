@@ -335,6 +335,9 @@ uninstall_service() {
     rm -f /etc/systemd/system/cf-vps-sub.service
     rm -f /usr/local/bin/cf-vps-sub
     rm -f "$MENU_PATH"
+    if [[ -f /usr/local/bin/c ]] && grep -Fq 'cf-vps-sub 管理菜单快捷入口' /usr/local/bin/c; then
+        rm -f /usr/local/bin/c
+    fi
     rm -rf "$LIB_DIR" /var/lib/cf-vps-sub
     rm -f "$ENV_FILE"
     if id cf-vps-sub >/dev/null 2>&1; then
@@ -493,7 +496,7 @@ show_menu() {
     echo "  9) 改访问路径                  10) 优选 IP/域名来源编辑"
     echo " 11) 自定义订阅转换地址          12) 更新"
     echo " 13) 卸载                        14) 域名/IP SSL 证书申请（自动续期）"
-    echo "  c) 显示列表                     0) 退出"
+    echo "  c) 唤出菜单列表                 0) 退出"
     echo "======================================================"
 }
 

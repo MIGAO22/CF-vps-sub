@@ -255,6 +255,7 @@ else
     echo "管理密码: 已使用你设置的值"
 fi
 echo "如启用了防火墙，请放行 TCP $PORT；脚本不会自动修改防火墙规则。"
+echo "管理菜单：sudo cf-vps-sub-manage，或输入 sudo c 唤出列表。"
 
 if [ "$NO_MENU" -eq 0 ] && [ "${CF_SUB_NO_MENU:-0}" != "1" ] && [ -t 0 ] && [ -t 1 ] && [ -x /usr/local/bin/cf-vps-sub-manage ]; then
     exec /usr/local/bin/cf-vps-sub-manage

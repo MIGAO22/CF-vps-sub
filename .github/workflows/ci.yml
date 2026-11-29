@@ -36,6 +36,7 @@ jobs:
           sh -n deploy.sh
           sh -n deploy/install.sh
           bash -n deploy/manage.sh
+          sh -n deploy/c
           sh deploy.sh --help >/dev/null
           if sh deploy.sh --port 0 >/dev/null 2>&1; then exit 1; fi
           if sh deploy.sh --port 65536 >/dev/null 2>&1; then exit 1; fi

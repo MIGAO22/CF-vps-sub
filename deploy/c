@@ -1,0 +1,3 @@
+#!/usr/bin/env sh
+# cf-vps-sub 管理菜单快捷入口
+exec /usr/local/bin/cf-vps-sub-manage "$@"

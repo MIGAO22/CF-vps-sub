@@ -25,6 +25,15 @@ install -d -m 0755 /usr/local/lib/cf-vps-sub
 install -m 0755 "$BINARY" /usr/local/bin/cf-vps-sub
 install -m 0755 "$ROOT_DIR/deploy.sh" /usr/local/lib/cf-vps-sub/deploy.sh
 install -m 0755 "$ROOT_DIR/deploy/manage.sh" /usr/local/bin/cf-vps-sub-manage
+if [ -e /usr/local/bin/c ] || [ -L /usr/local/bin/c ]; then
+    if [ -f /usr/local/bin/c ] && grep -Fq 'cf-vps-sub 管理菜单快捷入口' /usr/local/bin/c; then
+        install -m 0755 "$ROOT_DIR/deploy/c" /usr/local/bin/c
+    else
+        echo "/usr/local/bin/c 已存在且不是本项目的快捷入口，未覆盖。" >&2
+    fi
+else
+    install -m 0755 "$ROOT_DIR/deploy/c" /usr/local/bin/c
+fi
 
 if [ ! -f "$ENV_FILE" ]; then
     install -m 0600 "$ROOT_DIR/.env.example" "$ENV_FILE"
