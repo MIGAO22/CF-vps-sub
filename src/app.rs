@@ -43,7 +43,8 @@ impl AppState {
 }
 
 pub fn router(state: AppState) -> Router {
-    Router::new()
+    let base_path = state.config.base_path.clone();
+    let inner = Router::new()
         .route("/", get(home))
         .route("/health", get(health))
         .route("/mm-login", get(login_form).post(login))
@@ -97,8 +98,20 @@ pub fn router(state: AppState) -> Router {
             get(|| async { web::qrcode_asset() }),
         )
         .route("/{id}/sub", get(subscription))
-        .fallback(not_found)
-        .layer(DefaultBodyLimit::max(64 * 1024))
+        .fallback(not_found);
+    let app = if base_path.is_empty() {
+        inner
+    } else {
+        let redirect_path = format!("{base_path}/");
+        Router::new()
+            .nest(&base_path, inner)
+            .route(
+                &base_path,
+                get(move || async move { web::redirect(&redirect_path) }),
+            )
+            .fallback(not_found)
+    };
+    app.layer(DefaultBodyLimit::max(64 * 1024))
         .layer(ConcurrencyLimitLayer::new(16))
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,
@@ -138,7 +151,7 @@ async fn login_form(State(state): State<AppState>, headers: HeaderMap) -> Respon
         return AppError::not_found("登录未启用").into_response();
     }
     if state.auth.is_authed(&headers) {
-        return web::redirect("/");
+        return web::redirect(&state.config.root_path());
     }
     let (csrf, set_cookie) = match state.auth.csrf_token(&headers) {
         Some(token) => (token, None),
@@ -199,7 +212,7 @@ async fn login(
         );
     }
     state.auth.record_login_success(&ip);
-    let mut response = web::redirect("/");
+    let mut response = web::redirect(&state.config.root_path());
     let _ = append_set_cookie(response.headers_mut(), state.auth.session_cookie());
     let _ = append_set_cookie(response.headers_mut(), state.auth.csrf_cookie());
     response
@@ -224,7 +237,7 @@ async fn logout(
     {
         return AppError::forbidden("请求校验失败").into_response();
     }
-    let mut response = web::redirect("/");
+    let mut response = web::redirect(&state.config.root_path());
     let _ = append_set_cookie(response.headers_mut(), state.auth.cleared_session_cookie());
     let _ = append_set_cookie(response.headers_mut(), state.auth.cleared_csrf_cookie());
     response

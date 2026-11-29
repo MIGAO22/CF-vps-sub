@@ -17,5 +17,5 @@ COPY assets/qrcode.LICENSE /usr/share/doc/cf-vps-sub/qrcode.LICENSE
 USER cf-vps-sub
 ENV CF_SUB_HOST=0.0.0.0 CF_SUB_PORT=6699 RUST_LOG=info
 EXPOSE 6699
-HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 CMD curl -fsS http://127.0.0.1:6699/health || exit 1
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 CMD curl -fsS "http://127.0.0.1:${CF_SUB_PORT:-6699}${CF_SUB_BASE_PATH:-}/health" || exit 1
 ENTRYPOINT ["/usr/local/bin/cf-vps-sub"]

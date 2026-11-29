@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, bail};
 use clap::Parser;
 use sha2::{Digest, Sha256};
-use std::{net::IpAddr, path::PathBuf, time::Duration};
+use std::{collections::HashSet, net::IpAddr, path::PathBuf, time::Duration};
 
 const DEFAULT_DYNAMIC_API: &str = "https://api.uouin.com/index.php/index/Cloudflare";
 const DEFAULT_DYNAMIC_TOKEN: &str = "DdlTxtN0sUOu";
@@ -29,6 +29,9 @@ pub struct Config {
     pub require_auth_sub: bool,
     pub trust_proxy: bool,
     pub allow_legacy_sources: bool,
+    pub base_path: String,
+    pub default_ip_sources: String,
+    pub default_domain_sources: String,
     pub converter_url: String,
     pub vless_version: String,
     pub upstream_timeout: Duration,
@@ -82,6 +85,20 @@ impl Config {
             _ => rand::random(),
         };
 
+        let base_path = normalize_base_path(&env_value("CF_SUB_BASE_PATH")?.unwrap_or_default())?;
+        let default_ip_sources = normalize_source_list(
+            &env_value("CF_SUB_DEFAULT_IP_SOURCES")?
+                .unwrap_or_else(|| "vvhan,hostmonit,dynamic".to_string()),
+            &["default", "vvhan", "hostmonit", "bestproxy", "dynamic"],
+            "CF_SUB_DEFAULT_IP_SOURCES",
+        )?;
+        let default_domain_sources = normalize_source_list(
+            &env_value("CF_SUB_DEFAULT_DOMAIN_SOURCES")?
+                .unwrap_or_else(|| "default,community,official".to_string()),
+            &["default", "community", "official"],
+            "CF_SUB_DEFAULT_DOMAIN_SOURCES",
+        )?;
+
         let converter_url = env_value("CF_SUB_CONVERTER_URL")?
             .unwrap_or_else(|| "https://url.v1.mk/sub".to_string());
         validate_http_url(&converter_url, "CF_SUB_CONVERTER_URL")?;
@@ -132,6 +149,9 @@ impl Config {
             require_auth_sub,
             trust_proxy: env_bool("CF_SUB_TRUST_PROXY", false)?,
             allow_legacy_sources: env_bool("CF_SUB_ALLOW_LEGACY_SOURCES", true)?,
+            base_path,
+            default_ip_sources,
+            default_domain_sources,
             converter_url,
             vless_version,
             upstream_timeout: Duration::from_secs(upstream_timeout_secs),
@@ -152,6 +172,18 @@ impl Config {
 
     pub fn password_enabled(&self) -> bool {
         self.password_digest.is_some()
+    }
+
+    pub fn root_path(&self) -> String {
+        if self.base_path.is_empty() {
+            "/".to_string()
+        } else {
+            format!("{}/", self.base_path)
+        }
+    }
+
+    pub fn health_path(&self) -> String {
+        format!("{}health", self.root_path())
     }
 }
 
@@ -183,6 +215,46 @@ fn env_bool(name: &str, default: bool) -> Result<bool> {
     }
 }
 
+fn normalize_base_path(value: &str) -> Result<String> {
+    let mut value = value.trim().trim_end_matches('/').to_string();
+    if value.is_empty() {
+        return Ok(String::new());
+    }
+    if !value.starts_with('/') {
+        value.insert(0, '/');
+    }
+    if value.len() > 128
+        || value.contains("//")
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.'))
+        || value
+            .split('/')
+            .any(|segment| matches!(segment, "." | ".."))
+    {
+        bail!("CF_SUB_BASE_PATH 必须是 /cf 这样的 URL 前缀，不能包含查询串、空格或点级目录");
+    }
+    Ok(value)
+}
+
+fn normalize_source_list(value: &str, allowed: &[&str], name: &str) -> Result<String> {
+    let mut seen = HashSet::new();
+    let mut result = Vec::new();
+    for item in value.split(',') {
+        let item = item.trim();
+        if item.is_empty() || !allowed.contains(&item) {
+            bail!("{name} 包含无效来源: {item}");
+        }
+        if seen.insert(item) {
+            result.push(item);
+        }
+    }
+    if result.is_empty() {
+        bail!("{name} 至少需要一个来源");
+    }
+    Ok(result.join(","))
+}
+
 fn validate_http_url(value: &str, name: &str) -> Result<()> {
     if value.len() > 2048 {
         bail!("{name} 过长");
@@ -205,6 +277,20 @@ mod tests {
     fn default_port_is_6699() {
         let cli = Cli::try_parse_from(["cf-vps-sub"]).unwrap();
         assert_eq!(cli.port, 6699);
+    }
+
+    #[test]
+    fn normalizes_base_path_and_source_defaults() {
+        assert_eq!(normalize_base_path("").unwrap(), "");
+        assert_eq!(normalize_base_path("/").unwrap(), "");
+        assert_eq!(normalize_base_path("cf/").unwrap(), "/cf");
+        assert!(normalize_base_path("/cf?x=1").is_err());
+        assert!(normalize_base_path("/cf/../admin").is_err());
+        assert_eq!(
+            normalize_source_list("vvhan, default,vvhan", &["default", "vvhan"], "TEST").unwrap(),
+            "vvhan,default"
+        );
+        assert!(normalize_source_list("vvhan,unknown", &["vvhan"], "TEST").is_err());
     }
 
     #[test]

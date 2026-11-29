@@ -1,6 +1,6 @@
 [package]
 name = "cf-vps-sub"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
 description = "Cloudflare 优选订阅生成器，适用于 VPS 部署"

@@ -16,6 +16,15 @@ pub fn home_page(config: &Config, password_enabled: bool, csrf_token: &str) -> S
             &escape_attribute(&config.converter_url),
         )
         .replace("__CSRF_TOKEN__", &escape_attribute(csrf_token))
+        .replace("__BASE_PATH__", &escape_attribute(&config.base_path))
+        .replace(
+            "__DEFAULT_IP_SOURCES__",
+            &escape_attribute(&config.default_ip_sources),
+        )
+        .replace(
+            "__DEFAULT_DOMAIN_SOURCES__",
+            &escape_attribute(&config.default_domain_sources),
+        )
         .replace(
             "__AUTH_CONTROLS__",
             if password_enabled { AUTH_CONTROLS } else { "" },

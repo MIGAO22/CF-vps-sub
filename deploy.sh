@@ -8,6 +8,7 @@ PORT_SET=0
 PASSWORD=${CF_SUB_PASSWORD:-}
 PASSWORD_SET=0
 VERSION=${CF_SUB_VERSION:-latest}
+NO_MENU=0
 ENV_FILE=/etc/cf-vps-sub.env
 
 usage() {
@@ -19,7 +20,8 @@ usage() {
 选项:
   --port <1-65535>     对外端口，默认 6699
   --password <密码>    管理页密码，默认随机生成
-  --version <版本>     Release 版本，默认 latest，例如 v0.1.1
+  --version <版本>     Release 版本，默认 latest，例如 v0.2.0
+  --no-menu           安装后不进入交互菜单
   -h, --help           显示帮助
 EOF
 }
@@ -60,6 +62,10 @@ while [ "$#" -gt 0 ]; do
             ;;
         --version=*)
             VERSION=${1#*=}
+            shift
+            ;;
+        --no-menu)
+            NO_MENU=1
             shift
             ;;
         -h|--help)
@@ -212,9 +218,12 @@ chmod 0600 "$ENV_FILE"
 
 sh "$PACKAGE/deploy/install.sh" "$PACKAGE/cf-vps-sub"
 
+BASE_PATH=$(read_env CF_SUB_BASE_PATH || true)
+BASE_PATH=${BASE_PATH%/}
+HEALTH_URL="http://127.0.0.1:$PORT$BASE_PATH/health"
 READY=0
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-    if curl -fsS --max-time 2 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
+    if curl -fsS --max-time 2 "$HEALTH_URL" >/dev/null 2>&1; then
         READY=1
         break
     fi
@@ -230,7 +239,7 @@ SERVER_IP=$(hostname -I 2>/dev/null | awk '{print $1}' || true)
 
 echo
 echo "部署完成"
-echo "访问地址: http://$SERVER_IP:$PORT"
+echo "访问地址: http://$SERVER_IP:$PORT$BASE_PATH/"
 echo "配置文件: $ENV_FILE"
 if [ "$GENERATED_PASSWORD" -eq 1 ]; then
     echo "管理密码: $PASSWORD"
@@ -238,3 +247,7 @@ else
     echo "管理密码: 已使用你设置的值"
 fi
 echo "如启用了防火墙，请放行 TCP $PORT；脚本不会自动修改防火墙规则。"
+
+if [ "$NO_MENU" -eq 0 ] && [ "${CF_SUB_NO_MENU:-0}" != "1" ] && [ -t 0 ] && [ -t 1 ] && [ -x /usr/local/bin/cf-vps-sub-manage ]; then
+    exec /usr/local/bin/cf-vps-sub-manage
+fi

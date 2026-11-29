@@ -25,6 +25,9 @@ fn config(password: bool) -> Arc<Config> {
         require_auth_sub: false,
         trust_proxy: false,
         allow_legacy_sources: true,
+        base_path: String::new(),
+        default_ip_sources: "vvhan,hostmonit,dynamic".into(),
+        default_domain_sources: "default,community,official".into(),
         converter_url: "https://convert.example/sub?x=1&y=2".into(),
         vless_version: "20240405".into(),
         upstream_timeout: Duration::from_secs(2),
@@ -43,6 +46,12 @@ fn config(password: bool) -> Arc<Config> {
 
 fn app(password: bool) -> Router {
     router(AppState::new(config(password)).unwrap())
+}
+
+fn app_with_base_path(password: bool, base_path: &str) -> Router {
+    let mut config = (*config(password)).clone();
+    config.base_path = base_path.to_string();
+    router(AppState::new(Arc::new(config)).unwrap())
 }
 
 async fn text(response: axum::response::Response) -> String {
@@ -85,10 +94,75 @@ async fn home_is_localized_and_has_security_headers() {
         "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
     );
     let body = text(response).await;
-    assert!(body.contains("/assets/app.js"));
+    assert!(body.contains("assets/app.js"));
     assert!(body.contains("https://convert.example/sub?x=1&amp;y=2"));
     assert!(!body.contains("onclick="));
     assert!(!body.contains("__AUTH_CONTROLS__"));
+}
+
+#[tokio::test]
+async fn configured_base_path_prefixes_all_routes() {
+    let app = app_with_base_path(false, "/cf");
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/cf")
+                .header(header::HOST, "sub.example.com")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(response.headers()[header::LOCATION], "/cf/");
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/cf/")
+                .header(header::HOST, "sub.example.com")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = text(response).await;
+    assert!(body.contains("meta name=\"base-path\" content=\"/cf\""));
+    assert!(body.contains("assets/app.js"));
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/cf/assets/app.js")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/cf/id/sub?domain=worker.example.com&native=yes&epd=no&ipSources=unknown")
+                .header(header::HOST, "sub.example.com")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response = app
+        .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

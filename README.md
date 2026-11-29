@@ -26,7 +26,7 @@ curl -fsSL https://raw.githubusercontent.com/MIGAO22/CF-vps-sub/main/deploy.sh -
 自定义端口、密码或版本：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/MIGAO22/CF-vps-sub/main/deploy.sh -o /tmp/cf-vps-sub-deploy.sh && sudo sh /tmp/cf-vps-sub-deploy.sh --port 8888 --password 'your-strong-password' --version v0.1.1
+curl -fsSL https://raw.githubusercontent.com/MIGAO22/CF-vps-sub/main/deploy.sh -o /tmp/cf-vps-sub-deploy.sh && sudo sh /tmp/cf-vps-sub-deploy.sh --port 8888 --password 'your-strong-password' --version v0.2.0
 ```
 
 也可以先下载脚本再执行：
@@ -36,12 +36,24 @@ curl -fsSL https://raw.githubusercontent.com/MIGAO22/CF-vps-sub/main/deploy.sh -
 sudo sh deploy.sh --port 6699
 ```
 
-部署完成后会打印访问地址和随机管理密码，配置保存在 `/etc/cf-vps-sub.env`。重复运行会保留已有密码和会话密钥；使用 `--port` 可修改端口。脚本不会自动修改防火墙，请按需放行 TCP 端口：
+部署完成后会打印访问地址和随机管理密码，配置保存在 `/etc/cf-vps-sub.env`。重复运行会保留已有密码和会话密钥；使用 `--port` 可修改端口。交互式 SSH 安装完成后会自动进入管理菜单，非交互安装或更新时可加 `--no-menu`。脚本不会自动修改防火墙，请按需放行 TCP 端口：
 
 ```bash
 sudo ufw allow 6699/tcp
 # 或 firewalld: sudo firewall-cmd --permanent --add-port=6699/tcp && sudo firewall-cmd --reload
 ```
+
+### SSH 管理菜单
+
+随时运行：
+
+```bash
+sudo cf-vps-sub-manage
+```
+
+菜单提供：启动、停止、重启、查看日志、GitHub 项目、放行端口、改端口、改登录密码、改访问路径、编辑优选 IP/域名来源、自定义订阅转换地址、更新、卸载，以及域名/公网 IP 的 Caddy 自动 HTTPS 申请与续期。主菜单按 `c` 可随时重新显示列表，按 `0` 退出。
+
+访问路径是可选 URL 前缀，例如设置为 `/cf` 后，配置台为 `/cf/`，订阅为 `/cf/{UUID}/sub`。SSL 选项会安装/配置 Caddy 并放行 80、443；域名需提前解析到本机，公网 IP 需可从互联网访问。
 
 ### 二进制 + systemd
 
@@ -99,7 +111,7 @@ Compose 默认将宿主机的 `6699` 映射到容器内的 `3000`，并且只绑
 | POST | `/test-vps789` | 强制刷新 VPS789，需密码登录和 CSRF |
 | POST | `/test-bestproxy` | 逐个探测 BestProxy 端点，需密码登录和 CSRF |
 
-未设置 `CF_SUB_PASSWORD` 时，调试接口返回 404。订阅接口默认公开；设置 `CF_SUB_REQUIRE_AUTH_SUB=true` 后，订阅也要求登录。
+未设置 `CF_SUB_PASSWORD` 时，调试接口返回 404。订阅接口默认公开；设置 `CF_SUB_REQUIRE_AUTH_SUB=true` 后，订阅也要求登录。设置 `CF_SUB_BASE_PATH=/cf` 后，下表所有路径都会加上 `/cf` 前缀。
 
 ## 订阅参数
 
@@ -147,6 +159,9 @@ curl 'https://your-vps.example.com/11111111-2222-3333-4444-555555555555/sub?doma
 
 - `CF_SUB_HOST`：监听地址，默认 `0.0.0.0`。
 - `CF_SUB_PORT`：服务端口，默认 `6699`；Compose 中同时作为宿主机对外端口。
+- `CF_SUB_BASE_PATH`：URL 前缀，默认根路径；例如 `/cf`。
+- `CF_SUB_DEFAULT_IP_SOURCES`：默认优选 IP 来源，逗号分隔。
+- `CF_SUB_DEFAULT_DOMAIN_SOURCES`：默认优选域名来源，逗号分隔。
 - `CF_SUB_PASSWORD`：管理页密码；留空表示开放管理页。
 - `CF_SUB_SESSION_SECRET`：会话签名密钥；留空则每次启动随机生成。
 - `CF_SUB_SESSION_TTL_HOURS`：登录有效期，默认 12 小时。

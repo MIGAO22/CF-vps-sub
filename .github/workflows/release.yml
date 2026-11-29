@@ -49,7 +49,7 @@ jobs:
           cp "target/${{ matrix.target }}/release/cf-vps-sub" "dist/$package/"
           cp .env.example README.md deploy.sh assets/qrcode.LICENSE "dist/$package/"
           mkdir -p "dist/$package/deploy"
-          cp deploy/cf-vps-sub.service deploy/install.sh "dist/$package/deploy/"
+          cp deploy/cf-vps-sub.service deploy/install.sh deploy/manage.sh "dist/$package/deploy/"
           tar -C dist -czf "dist/$package.tar.gz" "$package"
           cd dist
           sha256sum ./*.tar.gz > SHA256SUMS

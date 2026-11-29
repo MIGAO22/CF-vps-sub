@@ -129,18 +129,42 @@
 
         // 退出登录：跳转到服务端退出路由，清除 Cookie 后返回登录页
         function logout() {
-            fetch('/mm-logout', {
+            fetch('mm-logout', {
                 method: 'POST',
                 credentials: 'same-origin',
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
                 body: new URLSearchParams({ csrf_token: document.querySelector('meta[name="csrf-token"]').content })
             }).then(function (response) {
-                if (response.ok) window.location.href = '/';
+                if (response.ok) window.location.href = (document.querySelector('meta[name="base-path"]').content || '') + '/';
+            });
+        }
+
+        function applyDefaultSources() {
+            var ipMeta = document.querySelector('meta[name="default-ip-sources"]');
+            var domainMeta = document.querySelector('meta[name="default-domain-sources"]');
+            var ipSelected = new Set((ipMeta ? ipMeta.content : 'vvhan,hostmonit,dynamic').split(',').map(function (item) { return item.trim(); }));
+            var domainSelected = new Set((domainMeta ? domainMeta.content : 'default,community,official').split(',').map(function (item) { return item.trim(); }));
+            document.querySelectorAll('[data-source]').forEach(function (button) {
+                var key = button.getAttribute('data-source');
+                var active = ipSelected.has(key);
+                button.classList.toggle('active', active);
+                var hidden = document.getElementById('ipSource' + key.charAt(0).toUpperCase() + key.slice(1));
+                if (hidden) hidden.checked = active;
+            });
+            document.querySelectorAll('[data-domain-source]').forEach(function (button) {
+                var key = button.getAttribute('data-domain-source');
+                var active = domainSelected.has(key);
+                button.classList.toggle('active', active);
+                var hidden = document.getElementById('domainSource' + key.charAt(0).toUpperCase() + key.slice(1));
+                if (hidden) hidden.checked = active;
             });
         }
 
         // 页面加载完成后初始化
-        window.addEventListener('load', initBackground);
+        window.addEventListener('load', function () {
+            applyDefaultSources();
+            initBackground();
+        });
         window.addEventListener('load', function() {
             // 初始化传输协议UI状态（XHTTP默认开启按钮active）
             const xhttpBtn = document.querySelector('[data-type="xhttp"]');
@@ -869,7 +893,8 @@
 
             const currentUrl = new URL(window.location.href);
             const baseUrl = currentUrl.origin;
-            let subscriptionUrl = `${baseUrl}/${encodeURIComponent(uuid)}/sub?domain=${encodeURIComponent(domain)}&epd=${switches.switchDomain ? 'yes' : 'no'}&ipSources=${encodeURIComponent(ipSourcesParam)}&domainSources=${encodeURIComponent(domainSourcesParam)}`;
+            const basePath = (document.querySelector('meta[name="base-path"]').content || '').replace(/\/$/, '');
+            let subscriptionUrl = `${baseUrl}${basePath}/${encodeURIComponent(uuid)}/sub?domain=${encodeURIComponent(domain)}&epd=${switches.switchDomain ? 'yes' : 'no'}&ipSources=${encodeURIComponent(ipSourcesParam)}&domainSources=${encodeURIComponent(domainSourcesParam)}`;
 
             // 添加协议选择
             if (switches.switchVL) subscriptionUrl += '&ev=yes';

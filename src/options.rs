@@ -129,23 +129,10 @@ impl Options {
         }
 
         let (ip_sources, use_legacy_sources) = match get("ipSources") {
-            None => (
-                vec![IpSource::Vvhan, IpSource::Hostmonit, IpSource::Dynamic],
-                false,
-            ),
+            None => (parse_ip_sources(&config.default_ip_sources), false),
             Some("") => (Vec::new(), true),
             Some(value) => {
-                let sources = value
-                    .split(',')
-                    .filter_map(|source| match source.trim() {
-                        "default" => Some(IpSource::Default),
-                        "vvhan" => Some(IpSource::Vvhan),
-                        "hostmonit" => Some(IpSource::Hostmonit),
-                        "bestproxy" => Some(IpSource::Bestproxy),
-                        "dynamic" => Some(IpSource::Dynamic),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>();
+                let sources = parse_ip_sources(value);
                 let legacy =
                     sources.is_empty() && value.split(',').all(|item| item.trim().is_empty());
                 (sources, legacy)
@@ -155,16 +142,9 @@ impl Options {
             return Err(AppError::bad_request("服务端已关闭旧版 IP 来源"));
         }
 
-        let domain_sources = get("domainSources")
-            .unwrap_or("default,community,official")
-            .split(',')
-            .filter_map(|source| match source.trim() {
-                "default" => Some(DomainSource::Default),
-                "community" => Some(DomainSource::Community),
-                "official" => Some(DomainSource::Official),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
+        let domain_sources = parse_domain_sources(
+            get("domainSources").unwrap_or(config.default_domain_sources.as_str()),
+        );
         let domain_sources = if domain_sources.is_empty() {
             vec![DomainSource::Default]
         } else {
@@ -309,6 +289,37 @@ impl Options {
     }
 }
 
+fn parse_ip_sources(value: &str) -> Vec<IpSource> {
+    value
+        .split(',')
+        .filter_map(|source| match source.trim() {
+            "default" => Some(IpSource::Default),
+            "vvhan" => Some(IpSource::Vvhan),
+            "hostmonit" => Some(IpSource::Hostmonit),
+            "bestproxy" => Some(IpSource::Bestproxy),
+            "dynamic" => Some(IpSource::Dynamic),
+            _ => None,
+        })
+        .collect()
+}
+
+fn parse_domain_sources(value: &str) -> Vec<DomainSource> {
+    let sources = value
+        .split(',')
+        .filter_map(|source| match source.trim() {
+            "default" => Some(DomainSource::Default),
+            "community" => Some(DomainSource::Community),
+            "official" => Some(DomainSource::Official),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    if sources.is_empty() {
+        vec![DomainSource::Default]
+    } else {
+        sources
+    }
+}
+
 fn validate_user(user: &str) -> AppResult<()> {
     if user.is_empty()
         || user.len() > 128
@@ -350,6 +361,9 @@ mod tests {
             require_auth_sub: false,
             trust_proxy: false,
             allow_legacy_sources: true,
+            base_path: String::new(),
+            default_ip_sources: "vvhan,hostmonit,dynamic".into(),
+            default_domain_sources: "default,community,official".into(),
             converter_url: "https://example.com".into(),
             vless_version: "20240405".into(),
             upstream_timeout: Default::default(),
@@ -383,6 +397,17 @@ mod tests {
         );
         assert_eq!(options.transport, Transport::Ws);
         assert_eq!(options.target, Target::Base64);
+    }
+
+    #[test]
+    fn configured_source_defaults_apply_when_query_is_absent() {
+        let mut cfg = config();
+        cfg.default_ip_sources = "bestproxy".into();
+        cfg.default_domain_sources = "official".into();
+        let options =
+            Options::parse("domain=example.com", "host".into(), "id".into(), &cfg).unwrap();
+        assert_eq!(options.ip_sources, vec![IpSource::Bestproxy]);
+        assert_eq!(options.domain_sources, vec![DomainSource::Official]);
     }
 
     #[test]
