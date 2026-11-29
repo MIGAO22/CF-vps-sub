@@ -109,7 +109,7 @@ pub fn router(state: AppState) -> Router {
             .fallback(not_found)
             .layer(middleware::from_fn(
                 move |request: Request, next: Next| async move {
-                    if request.uri().path() == base_for_check {
+                    if request.uri().path() == base_for_check.as_str() {
                         return web::redirect(&redirect_path);
                     }
                     next.run(request).await

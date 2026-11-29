@@ -19,7 +19,7 @@ confirm() {
 }
 
 read_env() {
-    awk -v key="$1" 'index($0, key "=") == 1 { sub(/^[^=]*=/, ""); if ((substr($0, 1, 1) == "\"" && substr($0, length($0), 1) == "\"") || (substr($0, 1, 1) == "\047" && substr($0, length($0), 1) == "\047")) $0 = substr($0, 2, length($0) - 2); print; exit }' "$ENV_FILE"
+    awk -v key="$1" 'BEGIN { found = 0 } index($0, key "=") == 1 { found = 1; sub(/^[^=]*=/, ""); if ((substr($0, 1, 1) == "\"" && substr($0, length($0), 1) == "\"") || (substr($0, 1, 1) == "\047" && substr($0, length($0), 1) == "\047")) $0 = substr($0, 2, length($0) - 2); print; exit } END { if (!found) exit 1 }' "$ENV_FILE"
 }
 
 set_env() {
@@ -54,7 +54,13 @@ current_port() {
 current_base_path() {
     local value
     value=$(read_env CF_SUB_BASE_PATH 2>/dev/null || true)
-    echo "${value%/}"
+    while [[ "${value%/}" != "$value" ]]; do
+        value=${value%/}
+    done
+    if [[ -n "$value" && "$value" != /* ]]; then
+        value="/$value"
+    fi
+    echo "$value"
 }
 
 health_url() {
@@ -70,9 +76,12 @@ show_status() {
 }
 
 restart_and_check() {
-    systemctl restart "$SERVICE"
     local url
     url=$(health_url)
+    if ! systemctl restart "$SERVICE"; then
+        journalctl -u "$SERVICE" -n 80 --no-pager || true
+        return 1
+    fi
     for _ in {1..15}; do
         if curl -fsS --max-time 2 "$url" >/dev/null 2>&1; then
             echo "服务已启动，健康检查通过。"
@@ -80,8 +89,32 @@ restart_and_check() {
         fi
         sleep 1
     done
-    fail "健康检查失败：$url"
+    echo "健康检查失败：$url" >&2
     journalctl -u "$SERVICE" -n 80 --no-pager || true
+    return 1
+}
+
+apply_env_changes() {
+    local backup
+    backup=$(mktemp)
+    cp "$ENV_FILE" "$backup"
+    while (( $# > 0 )); do
+        if ! set_env "$1" "$2"; then
+            cp "$backup" "$ENV_FILE"
+            rm -f "$backup"
+            fail "写入配置失败，已恢复原配置"
+            return 1
+        fi
+        shift 2
+    done
+    if restart_and_check; then
+        rm -f "$backup"
+        return 0
+    fi
+    cp "$backup" "$ENV_FILE"
+    rm -f "$backup"
+    systemctl restart "$SERVICE" >/dev/null 2>&1 || true
+    fail "服务未能启动，已恢复原配置"
     return 1
 }
 
@@ -93,13 +126,13 @@ show_logs() {
 open_specific_port() {
     local port=$1
     if command -v ufw >/dev/null 2>&1; then
-        ufw allow "$port/tcp"
+        ufw allow "$port/tcp" || echo "ufw 放行失败，请手动执行：ufw allow $port/tcp" >&2
     elif command -v firewall-cmd >/dev/null 2>&1; then
-        firewall-cmd --permanent --add-port="$port/tcp"
-        firewall-cmd --reload
+        firewall-cmd --permanent --add-port="$port/tcp" || echo "firewalld 放行失败，请手动放行 $port/tcp" >&2
+        firewall-cmd --reload || true
     elif command -v iptables >/dev/null 2>&1; then
         if ! iptables -C INPUT -p tcp --dport "$port" -m state --state NEW -j ACCEPT >/dev/null 2>&1; then
-            iptables -A INPUT -p tcp --dport "$port" -m state --state NEW -j ACCEPT
+            iptables -A INPUT -p tcp --dport "$port" -m state --state NEW -j ACCEPT || echo "iptables 放行失败，请手动放行 $port/tcp" >&2
         fi
     else
         echo "未检测到 ufw/firewalld/iptables，请手动放行 TCP $port。"
@@ -128,8 +161,10 @@ change_port() {
         pause
         return
     fi
-    set_env CF_SUB_PORT "$new"
-    restart_and_check
+    if ! apply_env_changes CF_SUB_PORT "$new"; then
+        pause
+        return
+    fi
     if confirm "是否同时放行新端口 TCP $new？"; then
         open_specific_port "$new"
     fi
@@ -162,9 +197,10 @@ change_password() {
         return
     fi
     secret=$(random_token)
-    set_env CF_SUB_PASSWORD "$first"
-    set_env CF_SUB_SESSION_SECRET "$secret"
-    restart_and_check
+    if ! apply_env_changes CF_SUB_PASSWORD "$first" CF_SUB_SESSION_SECRET "$secret"; then
+        pause
+        return
+    fi
     echo "登录密码已更新，旧会话已失效。"
     pause
 }
@@ -177,7 +213,7 @@ normalize_base_path() {
         return
     fi
     [[ "$value" == /* ]] || value="/$value"
-    if [[ ! "$value" =~ ^/[A-Za-z0-9._/-]+$ ]] || [[ "$value" == *"//"* ]]; then
+    if [[ ! "$value" =~ ^/[A-Za-z0-9._/-]+$ ]] || [[ "$value" == *"//"* ]] || (( ${#value} > 128 )); then
         return 1
     fi
     local segment
@@ -199,8 +235,10 @@ change_base_path() {
         pause
         return
     fi
-    set_env CF_SUB_BASE_PATH "$normalized"
-    restart_and_check
+    if ! apply_env_changes CF_SUB_BASE_PATH "$normalized"; then
+        pause
+        return
+    fi
     echo "当前访问路径：${normalized:-/}"
     pause
 }
@@ -237,9 +275,10 @@ edit_sources() {
         pause
         return
     fi
-    set_env CF_SUB_DEFAULT_IP_SOURCES "$input"
-    set_env CF_SUB_DEFAULT_DOMAIN_SOURCES "$domain_input"
-    restart_and_check
+    if ! apply_env_changes CF_SUB_DEFAULT_IP_SOURCES "$input" CF_SUB_DEFAULT_DOMAIN_SOURCES "$domain_input"; then
+        pause
+        return
+    fi
     echo "默认来源已更新。"
     pause
 }
@@ -248,14 +287,20 @@ change_converter() {
     local current input
     current=$(read_env CF_SUB_CONVERTER_URL 2>/dev/null || echo "https://url.v1.mk/sub")
     read -r -p "订阅转换地址 [$current]: " input
-    input=${input:-$current}
-    if [[ ! "$input" =~ ^https?://[^[:space:]]+$ ]]; then
+    if [[ -z "$input" ]]; then
+        echo "订阅转换地址保持不变。"
+        pause
+        return
+    fi
+    if [[ ! "$input" =~ ^https?://([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]+)?([/?#][^[:space:]]*)?$ ]]; then
         fail "转换地址必须是 HTTP(S) URL"
         pause
         return
     fi
-    set_env CF_SUB_CONVERTER_URL "$input"
-    restart_and_check
+    if ! apply_env_changes CF_SUB_CONVERTER_URL "$input"; then
+        pause
+        return
+    fi
     echo "订阅转换地址已更新。"
     pause
 }
@@ -340,7 +385,7 @@ valid_address() {
 }
 
 setup_ssl() {
-    local address port base url_host
+    local address port base url_host cert_note tmp_dir old_config_backup old_site_backup
     read -r -p "域名或公网 IP（不要填写 http:// 或端口）: " address
     address=${address%/}
     if [[ "$address" == \[*\] ]]; then
@@ -358,40 +403,82 @@ setup_ssl() {
     fi
     install_caddy
     mkdir -p /etc/caddy/conf.d
-    if [[ ! -f /etc/caddy/Caddyfile ]]; then
-        printf 'import /etc/caddy/conf.d/*.caddy\n' > /etc/caddy/Caddyfile
-    elif ! grep -q '^import /etc/caddy/conf.d/' /etc/caddy/Caddyfile; then
-        if grep -q '^:80' /etc/caddy/Caddyfile; then
-            cp /etc/caddy/Caddyfile "/etc/caddy/Caddyfile.bak.$(date +%s)"
-            printf 'import /etc/caddy/conf.d/*.caddy\n' > /etc/caddy/Caddyfile
-        else
-            printf '\nimport /etc/caddy/conf.d/*.caddy\n' >> /etc/caddy/Caddyfile
-        fi
+    tmp_dir=$(mktemp -d)
+    old_config_backup="$tmp_dir/Caddyfile.old"
+    old_site_backup="$tmp_dir/cf-vps-sub.caddy.old"
+    [[ ! -f /etc/caddy/Caddyfile ]] || cp /etc/caddy/Caddyfile "$old_config_backup"
+    [[ ! -f "$CADDY_SITE" ]] || cp "$CADDY_SITE" "$old_site_backup"
+    mkdir -p "$tmp_dir/conf.d"
+    if [[ -f /etc/caddy/Caddyfile ]]; then
+        sed "s|/etc/caddy/conf.d/|$tmp_dir/conf.d/|g" /etc/caddy/Caddyfile > "$tmp_dir/Caddyfile"
+    else
+        printf 'import %s/conf.d/*.caddy\n' "$tmp_dir" > "$tmp_dir/Caddyfile"
     fi
+    if ! grep -Eq "^[[:space:]]*import[[:space:]]+.*${tmp_dir}/conf.d/" "$tmp_dir/Caddyfile"; then
+        printf '\nimport %s/conf.d/*.caddy\n' "$tmp_dir" >> "$tmp_dir/Caddyfile"
+    fi
+    shopt -s nullglob
+    for site in /etc/caddy/conf.d/*.caddy; do
+        [[ "$site" == "$CADDY_SITE" ]] || cp "$site" "$tmp_dir/conf.d/"
+    done
+    shopt -u nullglob
     port=$(current_port)
     base=$(current_base_path)
     url_host=$address
     [[ "$address" != *:* ]] || url_host="[$address]"
-    cat > "$CADDY_SITE" <<EOF
+    cat > "$tmp_dir/conf.d/cf-vps-sub.caddy" <<EOF
 $address {
     encode zstd gzip
     reverse_proxy 127.0.0.1:$port
 }
 EOF
-    if ! caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile; then
-        fail "Caddy 配置校验失败"
+    if ! caddy validate --config "$tmp_dir/Caddyfile" --adapter caddyfile; then
+        rm -rf "$tmp_dir"
+        fail "Caddy 配置校验失败，现有配置未修改"
         pause
         return
     fi
+    install -m 0644 "$tmp_dir/conf.d/cf-vps-sub.caddy" "$CADDY_SITE"
+    if [[ -f "$old_config_backup" ]]; then
+        cp "$old_config_backup" /etc/caddy/Caddyfile
+    else
+        printf 'import /etc/caddy/conf.d/*.caddy\n' > /etc/caddy/Caddyfile
+    fi
+    if ! grep -Eq '^[[:space:]]*import[[:space:]]+/etc/caddy/conf.d/' /etc/caddy/Caddyfile; then
+        printf '\nimport /etc/caddy/conf.d/*.caddy\n' >> /etc/caddy/Caddyfile
+    fi
     open_specific_port 80
     open_specific_port 443
-    systemctl enable --now caddy
-    systemctl reload caddy
-    set_env CF_SUB_COOKIE_SECURE true
-    set_env CF_SUB_DOMAIN "$address"
-    restart_and_check
+    if ! systemctl enable --now caddy || ! systemctl reload caddy; then
+        if [[ -f "$old_config_backup" ]]; then
+            cp "$old_config_backup" /etc/caddy/Caddyfile
+        else
+            rm -f /etc/caddy/Caddyfile
+        fi
+        if [[ -f "$old_site_backup" ]]; then
+            cp "$old_site_backup" "$CADDY_SITE"
+        else
+            rm -f "$CADDY_SITE"
+        fi
+        systemctl reload caddy >/dev/null 2>&1 || true
+        rm -rf "$tmp_dir"
+        fail "Caddy 启动或重载失败，已恢复原配置"
+        pause
+        return
+    fi
+    rm -rf "$tmp_dir"
+    if ! apply_env_changes CF_SUB_COOKIE_SECURE true CF_SUB_DOMAIN "$address"; then
+        pause
+        return
+    fi
+    if [[ "$address" =~ ^[0-9.]+$ || "$address" == *:* ]]; then
+        cert_note="IP 使用 Caddy 本地 CA 自签名证书并自动续期；客户端需手动信任，不属于公共受信证书。"
+    else
+        cert_note="域名公共证书由 Caddy 自动申请和续期。"
+    fi
     echo "HTTPS 地址：https://$url_host$base/"
-    echo "Caddy 会自动申请和续期证书；请确认域名已解析到本机，且 80/443 未被占用。"
+    echo "$cert_note"
+    echo "请确认域名已解析到本机，且 80/443 未被占用。"
     pause
 }
 
@@ -426,7 +513,7 @@ main() {
         case "$choice" in
             1) systemctl start "$SERVICE"; show_status; pause ;;
             2) systemctl stop "$SERVICE"; show_status; pause ;;
-            3) restart_and_check; show_status; pause ;;
+            3) restart_and_check || true; show_status; pause ;;
             4) show_logs ;;
             5) echo "$REPO_URL"; pause ;;
             6) open_current_port ;;

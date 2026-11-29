@@ -17,7 +17,13 @@ services:
     security_opt:
       - no-new-privileges:true
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:3000${CF_SUB_BASE_PATH:-}/health || exit 1"]
+      test:
+        - CMD-SHELL
+        - >-
+          base="${CF_SUB_BASE_PATH:-}";
+          while [ "${base%/}" != "$base" ]; do base=${base%/}; done;
+          case "$base" in /*) ;; '') ;; *) base="/$base" ;; esac;
+          curl -fsS "http://127.0.0.1:3000${base}/health" || exit 1
       interval: 30s
       timeout: 3s
       retries: 3

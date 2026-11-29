@@ -106,7 +106,7 @@ case "$(uname -m)" in
 esac
 
 read_env() {
-    awk -v key="$1" 'index($0, key "=") == 1 { sub(/^[^=]*=/, ""); if ((substr($0, 1, 1) == "\"" && substr($0, length($0), 1) == "\"") || (substr($0, 1, 1) == "\047" && substr($0, length($0), 1) == "\047")) $0 = substr($0, 2, length($0) - 2); print; exit }' "$ENV_FILE"
+    awk -v key="$1" 'BEGIN { found = 0 } index($0, key "=") == 1 { found = 1; sub(/^[^=]*=/, ""); if ((substr($0, 1, 1) == "\"" && substr($0, length($0), 1) == "\"") || (substr($0, 1, 1) == "\047" && substr($0, length($0), 1) == "\047")) $0 = substr($0, 2, length($0) - 2); print; exit } END { if (!found) exit 1 }' "$ENV_FILE"
 }
 
 set_env() {
@@ -219,7 +219,15 @@ chmod 0600 "$ENV_FILE"
 sh "$PACKAGE/deploy/install.sh" "$PACKAGE/cf-vps-sub"
 
 BASE_PATH=$(read_env CF_SUB_BASE_PATH || true)
-BASE_PATH=${BASE_PATH%/}
+while [ "${BASE_PATH%/}" != "$BASE_PATH" ]; do
+    BASE_PATH=${BASE_PATH%/}
+done
+if [ -n "$BASE_PATH" ]; then
+    case "$BASE_PATH" in
+        /*) ;;
+        *) BASE_PATH="/$BASE_PATH" ;;
+    esac
+fi
 HEALTH_URL="http://127.0.0.1:$PORT$BASE_PATH/health"
 READY=0
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do

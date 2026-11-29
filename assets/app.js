@@ -375,7 +375,8 @@
             const urlParams = new URLSearchParams(window.location.search);
             const ipSourcesParam = urlParams.get('ipSources');
 
-            let selectedSources = ['vvhan', 'hostmonit', 'dynamic'];
+            const ipMeta = document.querySelector('meta[name="default-ip-sources"]');
+            let selectedSources = (ipMeta ? ipMeta.content : 'vvhan,hostmonit,dynamic').split(',').map(s => s.trim());
             if (ipSourcesParam) {
                 selectedSources = ipSourcesParam.split(',').map(s => s.trim());
             }
@@ -448,7 +449,9 @@
         function syncDomainSourcesButtons() {
             const urlParams = new URLSearchParams(window.location.search);
             const param = urlParams.get('domainSources');
-            let selected = DOMAIN_SOURCE_KEYS.slice();
+            const domainMeta = document.querySelector('meta[name="default-domain-sources"]');
+            let selected = (domainMeta ? domainMeta.content : 'default,community,official').split(',').map(s => s.trim()).filter(Boolean);
+            if (!selected.length) selected = DOMAIN_SOURCE_KEYS.slice();
             if (param) {
                 const parsed = param.split(',').map(s => s.trim()).filter(Boolean);
                 if (parsed.length) selected = parsed;
