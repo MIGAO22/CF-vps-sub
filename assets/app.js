@@ -959,7 +959,13 @@
                     alert('订阅转换地址必须以 http:// 或 https:// 开头');
                     return;
                 }
-                const converter = new URL(converterUrl);
+                let converter;
+                try {
+                    converter = new URL(converterUrl);
+                } catch (error) {
+                    alert('订阅转换地址无效');
+                    return;
+                }
                 converter.searchParams.set('target', clientType);
                 converter.searchParams.set('url', subscriptionUrl);
                 converter.searchParams.set('insert', 'false');
