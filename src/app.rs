@@ -10,9 +10,9 @@ use crate::{
 use axum::{
     Router,
     body::Body,
-    extract::{ConnectInfo, DefaultBodyLimit, Form, Path, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Form, Path, Request, State},
     http::{HeaderMap, StatusCode, Uri, header},
-    middleware,
+    middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -103,13 +103,18 @@ pub fn router(state: AppState) -> Router {
         inner
     } else {
         let redirect_path = format!("{base_path}/");
+        let base_for_check = base_path.clone();
         Router::new()
             .nest(&base_path, inner)
-            .route(
-                &base_path,
-                get(move || async move { web::redirect(&redirect_path) }),
-            )
             .fallback(not_found)
+            .layer(middleware::from_fn(
+                move |request: Request, next: Next| async move {
+                    if request.uri().path() == base_for_check {
+                        return web::redirect(&redirect_path);
+                    }
+                    next.run(request).await
+                },
+            ))
     };
     app.layer(DefaultBodyLimit::max(64 * 1024))
         .layer(ConcurrencyLimitLayer::new(16))
