@@ -107,14 +107,16 @@ pub fn router(state: AppState) -> Router {
         Router::new()
             .nest(&base_path, inner)
             .fallback(not_found)
-            .layer(middleware::from_fn(
-                move |request: Request, next: Next| async move {
+            .layer(middleware::from_fn(move |request: Request, next: Next| {
+                let base_for_check = base_for_check.clone();
+                let redirect_path = redirect_path.clone();
+                async move {
                     if request.uri().path() == base_for_check.as_str() {
                         return web::redirect(&redirect_path);
                     }
                     next.run(request).await
-                },
-            ))
+                }
+            }))
     };
     app.layer(DefaultBodyLimit::max(64 * 1024))
         .layer(ConcurrencyLimitLayer::new(16))
