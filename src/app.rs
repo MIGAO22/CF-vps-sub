@@ -102,8 +102,8 @@ pub fn router(state: AppState) -> Router {
     let app = if base_path.is_empty() {
         inner
     } else {
-        let redirect_path = format!("{base_path}/");
-        let base_for_check = base_path.clone();
+        let redirect_path = Arc::new(format!("{base_path}/"));
+        let base_for_check = Arc::new(base_path.clone());
         Router::new()
             .nest(&base_path, inner)
             .fallback(not_found)
