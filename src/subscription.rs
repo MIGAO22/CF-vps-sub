@@ -850,7 +850,7 @@ mod tests {
     }
 
     #[test]
-    fn expands_ports_and_respects_protocol_filter() {
+    fn expands_ports_and_keeps_explicit_non_tls_port() {
         let mut opts = options();
         opts.port_mode = PortMode::All;
         let sources = LoadedSources {
@@ -873,7 +873,11 @@ mod tests {
             }],
             truncated: false,
         };
-        assert!(generate(&opts, &sources, 100).nodes.is_empty());
+        let nodes = generate(&opts, &sources, 100).nodes;
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(nodes[0].port, 80);
+        assert!(!nodes[0].tls);
+        assert!(nodes[0].name.contains("Trojan-WS"));
     }
 
     #[test]

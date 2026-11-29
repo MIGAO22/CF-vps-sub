@@ -125,7 +125,7 @@ curl 'https://your-vps.example.com/11111111-2222-3333-4444-555555555555/sub?doma
 - `CF_SUB_MAX_SOURCE_ENTRIES`：所有 IP 源合计条目上限，默认 5000。
 - `CF_SUB_UPSTREAM_TIMEOUT_SECS`：单次上游请求超时，默认 6 秒。
 - `CF_SUB_VPS789_CACHE_TTL_SECS`：VPS789 成功缓存时间，默认 600 秒。
-- `CF_SUB_DYNAMIC_API/TOKEN/SECRET`：覆盖动态优选上游参数。
+- `CF_SUB_DYNAMIC_API/TOKEN/SECRET`：覆盖动态优选上游参数。原脚本内置的公共参数当前可能返回“密钥错误”，需要向 Uouin 申请开放 API 后再启用 `dynamic` 源。
 
 ## 从源码构建
 
