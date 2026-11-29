@@ -5,6 +5,9 @@
 ## 功能
 
 - 一个 Axum 服务同时提供配置台、订阅接口、健康检查和受保护的调试接口。
+- 配置台分为“主页”和“设置”页，协议、传输、端口、ECH、运营商和转换地址集中管理。
+- 优选 IP 来源共 20 个，可多选；按钮按宽度自动换行，不会挤在一行。
+- 已移除 VPS 无用的“原生地址”节点及前端开关。
 - 远程 IP 源：GitHub 优选列表、VPS789 三网榜、VPS789 综合榜、BestProxy 反代池、Uouin 动态接口。
 - VPS789 使用单飞刷新与可配置的成功缓存；上游失败时回退内存旧数据。
 - 同一订阅 URL 生成确定性结果；多源并发抓取，但按固定来源顺序输出。
@@ -12,6 +15,30 @@
 - 自定义列表仅允许 HTTP(S) 公网地址，逐跳校验重定向，拒绝私网、链路本地和云元数据地址。
 - 响应体、来源条目和最终节点数量均可限制；旧版多 URL 文本最多抓取 4 个地址。
 - 全站并发上限为 16，超载时返回 503。
+
+## 优选 IP 来源
+
+保留原有 5 个来源，并新增以下 15 个公共来源。所有新增来源均按纯 IP 列表解析，自动跳过元数据、域名和重复项；第三方地址可能随时变更或下线，单个来源失败不会影响其他来源。
+
+| Key | 来源 | 地址 |
+| --- | --- | --- |
+| `wetest` | WeTest | [wetest/ipv4.txt](https://bestcf.tools12345.com/wetest/ipv4.txt) |
+| `uouin` | Uouin 聚合 | [uouin/all.txt](https://bestcf.tools12345.com/uouin/all.txt) |
+| `xinyitang3` | Mia | [xinyitang3/ipv4.txt](https://bestcf.tools12345.com/xinyitang3/ipv4.txt) |
+| `tiancheng` | 天诚 | [tiancheng/all.txt](https://bestcf.tools12345.com/tiancheng/all.txt) |
+| `s5gy` | S5 公益 | [s5gy/all.txt](https://bestcf.tools12345.com/s5gy/all.txt) |
+| `gslege` | Gslege | [gslege/Cfxyz.txt](https://bestcf.tools12345.com/gslege/Cfxyz.txt) |
+| `junzhen` | JZ | [best_ips.txt](https://cf.junzhen.qzz.io/best_ips.txt) |
+| `svip` | SVIP | [best_ips.txt](https://raw.githubusercontent.com/svip-s/cloudflare_ip/refs/heads/main/best_ips.txt) |
+| `loveztm` | Love-ZTM | [best_ips.txt](https://raw.githubusercontent.com/love-ztm/cfip/refs/heads/main/best_ips.txt) |
+| `ymyuuu` | IPDB | [bestcfv4.txt](https://raw.githubusercontent.com/ymyuuu/IPDB/refs/heads/main/BestCF/bestcfv4.txt) |
+| `yuanxiawan` | CF IPv4 DB | [cfip.txt](https://raw.githubusercontent.com/yuanxiawan/cfipv4db/refs/heads/main/cfip.txt) |
+| `cmliu` | CM | [cmliu/all.txt](https://bestcf.tools12345.com/cmliu/all.txt) |
+| `joname1` | Joname | [ipv4.txt](https://raw.githubusercontent.com/joname1/BestCFip/refs/heads/main/ipv4.txt) |
+| `jiechaocc` | JieChao | [ipapi.txt](https://raw.githubusercontent.com/JieChaoCC/cf-ip-auto/refs/heads/main/data/ipapi.txt) |
+| `ahang39` | Ahang | [all.txt](https://raw.githubusercontent.com/ahang39/router/refs/heads/main/all.txt) |
+
+默认仍只启用 `vvhan,hostmonit,dynamic`，可在设置页或 `CF_SUB_DEFAULT_IP_SOURCES` 中调整。多源抓取最多并发 8 个，结果按来源目录顺序输出。
 
 ## 快速部署
 
@@ -129,7 +156,6 @@ https://your-vps.example.com/{UUID}/sub?domain=your-worker.example.com
 | `epd` | `yes` | 优选域名节点；仅显式 `no` 关闭 |
 | `domainSources` | `default,community,official` | 优选域名分组 |
 | `ipSources` | `vvhan,hostmonit,dynamic` | `default,vvhan,hostmonit,bestproxy,dynamic` |
-| `native` | `yes` | 当前服务域名节点；仅显式 `no` 关闭 |
 | `ev` / `et` / `mess` | `yes` / `no` / `no` | VLESS / Trojan / VMess；全关时回退 VLESS |
 | `tlsMode` | `std` | `std` 单端口、`all` 全端口、`sel` 按加密方式选择 |
 | `tlsEnc` | `yes` | `std/sel` 下仅加密端口还是仅明文端口 |

@@ -95,6 +95,9 @@ async fn home_is_localized_and_has_security_headers() {
     );
     let body = text(response).await;
     assert!(body.contains("assets/app.js"));
+    assert!(body.contains("id=\"settingsPage\""));
+    assert!(body.contains("id=\"ipSourceOptions\""));
+    assert!(!body.contains("switchNative"));
     assert!(body.contains("https://convert.example/sub?x=1&amp;y=2"));
     assert!(!body.contains("onclick="));
     assert!(!body.contains("__AUTH_CONTROLS__"));
@@ -149,7 +152,7 @@ async fn configured_base_path_prefixes_all_routes() {
         .clone()
         .oneshot(
             Request::builder()
-                .uri("/cf/id/sub?domain=worker.example.com&native=yes&epd=no&ipSources=unknown")
+                .uri("/cf/id/sub?domain=worker.example.com&epd=yes&domainSources=default&ipSources=unknown")
                 .header(header::HOST, "sub.example.com")
                 .body(Body::empty())
                 .unwrap(),
@@ -166,7 +169,7 @@ async fn configured_base_path_prefixes_all_routes() {
 }
 
 #[tokio::test]
-async fn subscription_requires_domain_and_generates_native_node() {
+async fn subscription_requires_domain_and_generates_preferred_domain_nodes() {
     let response = app(false)
         .oneshot(
             Request::builder()
@@ -182,7 +185,7 @@ async fn subscription_requires_domain_and_generates_native_node() {
     let response = app(false)
         .oneshot(
             Request::builder()
-                .uri("/id/sub?domain=worker.example.com&native=yes&epd=no&ipSources=unknown")
+                .uri("/id/sub?domain=worker.example.com&epd=yes&domainSources=default&ipSources=unknown")
                 .header(header::HOST, "sub.example.com:3000")
                 .body(Body::empty())
                 .unwrap(),
@@ -195,8 +198,8 @@ async fn subscription_requires_domain_and_generates_native_node() {
         "no-store, no-cache, must-revalidate, max-age=0"
     );
     let decoded = String::from_utf8(STANDARD.decode(text(response).await.trim()).unwrap()).unwrap();
-    assert_eq!(decoded.lines().count(), 1);
-    assert!(decoded.contains("@sub.example.com:443?"));
+    assert_eq!(decoded.lines().count(), 7);
+    assert!(decoded.contains("@cloudflare.182682.xyz:443?"));
     assert!(decoded.contains("host=worker.example.com"));
 }
 
@@ -205,7 +208,7 @@ async fn clash_subscription_is_valid_yaml() {
     let response = app(false)
         .oneshot(
             Request::builder()
-                .uri("/id/sub?domain=worker.example.com&native=yes&epd=no&ipSources=unknown&target=clash")
+                .uri("/id/sub?domain=worker.example.com&epd=yes&domainSources=default&ipSources=unknown&target=clash")
                 .header(header::HOST, "sub.example.com")
                 .body(Body::empty())
                 .unwrap(),
@@ -215,7 +218,7 @@ async fn clash_subscription_is_valid_yaml() {
     assert_eq!(response.status(), StatusCode::OK);
     let value: Value = serde_yaml::from_str(&text(response).await).unwrap();
     assert_eq!(value["proxies"][0]["type"], "vless");
-    assert_eq!(value["proxies"][0]["server"], "sub.example.com");
+    assert_eq!(value["proxies"][0]["server"], "cloudflare.182682.xyz");
 }
 
 #[tokio::test]

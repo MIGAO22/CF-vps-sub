@@ -78,16 +78,6 @@ struct PortConfig {
 pub fn generate(options: &Options, sources: &LoadedSources, max_nodes: usize) -> Generated {
     let mut nodes = Vec::new();
     let mut truncated = sources.truncated;
-    if options.native {
-        let entry = SourceEntry {
-            ip: options.worker_domain.clone(),
-            port: None,
-            name: None,
-            isp: Some("原生地址".to_string()),
-            colo: None,
-        };
-        append_common(&mut nodes, &mut truncated, max_nodes, &[entry], options);
-    }
     if options.preferred_domains {
         let entries = preferred_domains(&options.domain_sources)
             .into_iter()
@@ -800,7 +790,6 @@ mod tests {
             node_domain: "worker.example.com".into(),
             target: Target::Base64,
             path: "/ws".into(),
-            native: false,
             preferred_domains: false,
             domain_sources: vec![DomainSource::Default],
             protocols: vec![Protocol::Vless],

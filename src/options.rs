@@ -44,6 +44,78 @@ pub enum IpSource {
     Hostmonit,
     Bestproxy,
     Dynamic,
+    Wetest,
+    Uouin,
+    Xinyitang3,
+    Tiancheng,
+    S5gy,
+    Gslege,
+    Junzhen,
+    Svip,
+    LoveZtm,
+    Ymyuuu,
+    Yuanxiawan,
+    Cmliu,
+    Joname1,
+    Jiechaocc,
+    Ahang39,
+}
+
+pub const ALL_IP_SOURCES: &[IpSource] = &[
+    IpSource::Default,
+    IpSource::Vvhan,
+    IpSource::Hostmonit,
+    IpSource::Bestproxy,
+    IpSource::Dynamic,
+    IpSource::Wetest,
+    IpSource::Uouin,
+    IpSource::Xinyitang3,
+    IpSource::Tiancheng,
+    IpSource::S5gy,
+    IpSource::Gslege,
+    IpSource::Junzhen,
+    IpSource::Svip,
+    IpSource::LoveZtm,
+    IpSource::Ymyuuu,
+    IpSource::Yuanxiawan,
+    IpSource::Cmliu,
+    IpSource::Joname1,
+    IpSource::Jiechaocc,
+    IpSource::Ahang39,
+];
+
+impl IpSource {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Vvhan => "vvhan",
+            Self::Hostmonit => "hostmonit",
+            Self::Bestproxy => "bestproxy",
+            Self::Dynamic => "dynamic",
+            Self::Wetest => "wetest",
+            Self::Uouin => "uouin",
+            Self::Xinyitang3 => "xinyitang3",
+            Self::Tiancheng => "tiancheng",
+            Self::S5gy => "s5gy",
+            Self::Gslege => "gslege",
+            Self::Junzhen => "junzhen",
+            Self::Svip => "svip",
+            Self::LoveZtm => "loveztm",
+            Self::Ymyuuu => "ymyuuu",
+            Self::Yuanxiawan => "yuanxiawan",
+            Self::Cmliu => "cmliu",
+            Self::Joname1 => "joname1",
+            Self::Jiechaocc => "jiechaocc",
+            Self::Ahang39 => "ahang39",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        ALL_IP_SOURCES
+            .iter()
+            .copied()
+            .find(|source| source.key() == key)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -76,7 +148,6 @@ pub struct Options {
     pub node_domain: String,
     pub target: Target,
     pub path: String,
-    pub native: bool,
     pub preferred_domains: bool,
     pub domain_sources: Vec<DomainSource>,
     pub protocols: Vec<Protocol>,
@@ -253,7 +324,6 @@ impl Options {
             node_domain,
             target,
             path,
-            native: on_unless_no("native"),
             preferred_domains: on_unless_no("epd"),
             domain_sources,
             protocols,
@@ -292,14 +362,7 @@ impl Options {
 fn parse_ip_sources(value: &str) -> Vec<IpSource> {
     value
         .split(',')
-        .filter_map(|source| match source.trim() {
-            "default" => Some(IpSource::Default),
-            "vvhan" => Some(IpSource::Vvhan),
-            "hostmonit" => Some(IpSource::Hostmonit),
-            "bestproxy" => Some(IpSource::Bestproxy),
-            "dynamic" => Some(IpSource::Dynamic),
-            _ => None,
-        })
+        .filter_map(|source| IpSource::from_key(source.trim()))
         .collect()
 }
 
@@ -389,7 +452,6 @@ mod tests {
             &config(),
         )
         .unwrap();
-        assert!(options.native);
         assert!(options.preferred_domains);
         assert_eq!(
             options.ip_sources,

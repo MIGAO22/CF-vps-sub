@@ -139,6 +139,52 @@
             });
         }
 
+        function ipSourceInputId(key) {
+            return 'ipSource' + key.charAt(0).toUpperCase() + key.slice(1);
+        }
+
+        function renderSourceOptions() {
+            const container = document.getElementById('ipSourceOptions');
+            const meta = document.querySelector('meta[name="ip-source-options"]');
+            if (!container || !meta) return;
+            let options = [];
+            try { options = JSON.parse(meta.content); } catch (error) { return; }
+            container.innerHTML = '';
+            options.forEach(function (option) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'tls-mode-btn';
+                button.setAttribute('data-source', option.key);
+                button.setAttribute('data-action', 'toggleIPSource');
+                button.setAttribute('data-args', JSON.stringify([option.key]));
+                button.textContent = option.label;
+                container.appendChild(button);
+                const input = document.createElement('input');
+                input.type = 'hidden';
+                input.id = ipSourceInputId(option.key);
+                container.appendChild(input);
+            });
+        }
+
+        function showPage(page, persist) {
+            const home = document.getElementById('homePage');
+            const settings = document.getElementById('settingsPage');
+            const homeTab = document.getElementById('homeTab');
+            const settingsTab = document.getElementById('settingsTab');
+            if (!home || !settings) return;
+            const showSettings = page === 'settings';
+            home.hidden = showSettings;
+            settings.hidden = !showSettings;
+            homeTab.classList.toggle('active', !showSettings);
+            settingsTab.classList.toggle('active', showSettings);
+            homeTab.setAttribute('aria-selected', String(!showSettings));
+            settingsTab.setAttribute('aria-selected', String(showSettings));
+            if (persist !== false) {
+                try { localStorage.setItem('cfSubPage', showSettings ? 'settings' : 'home'); } catch (error) {}
+            }
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+
         function applyDefaultSources() {
             var ipMeta = document.querySelector('meta[name="default-ip-sources"]');
             var domainMeta = document.querySelector('meta[name="default-domain-sources"]');
@@ -162,7 +208,11 @@
 
         // 页面加载完成后初始化
         window.addEventListener('load', function () {
+            renderSourceOptions();
             applyDefaultSources();
+            let savedPage = 'home';
+            try { savedPage = localStorage.getItem('cfSubPage') || 'home'; } catch (error) {}
+            showPage(savedPage, false);
             initBackground();
         });
         window.addEventListener('load', function() {
@@ -202,7 +252,6 @@
             switchXHTTP: true,
             switchWS: false,
             switchGRPC: false,
-            switchNative: true,
             // grpcPortMode 已移至 switches 外部作为字符串状态变量(见下方注释)
         };
 
@@ -256,41 +305,23 @@
             const btn = document.querySelector('[data-source="' + source + '"]');
             if (!btn) return;
             btn.classList.toggle('active');
-            // 同步隐藏input状态
-            const map = {
-                'default': 'ipSourceDefault',
-                'vvhan': 'ipSourceVvhan',
-                'hostmonit': 'ipSourceHostmonit',
-                'bestproxy': 'ipSourceBestproxy',
-                'dynamic': 'ipSourceDynamic'
-            };
-            const checkboxId = map[source];
-            const checkbox = document.getElementById(checkboxId);
-            if (checkbox) {
-                checkbox.checked = btn.classList.contains('active');
-            }
-            // 至少保留一个选中
-            const allSources = ['default', 'vvhan', 'hostmonit', 'bestproxy', 'dynamic'];
-            const anyActive = allSources.some(s => {
-                const b = document.querySelector('[data-source="' + s + '"]');
-                return b && b.classList.contains('active');
+            const checkbox = document.getElementById(ipSourceInputId(source));
+            if (checkbox) checkbox.checked = btn.classList.contains('active');
+            const anyActive = Array.from(document.querySelectorAll('[data-source]')).some(function (item) {
+                return item.classList.contains('active');
             });
             if (!anyActive) {
-                // 如果全部未选中，恢复第一个为选中
                 btn.classList.add('active');
                 if (checkbox) checkbox.checked = true;
             }
         }
 
-        // 获取当前选中的IP来源列表
         function getSelectedIPSources() {
-            const sources = [];
-            if (document.getElementById('ipSourceDefault').checked) sources.push('default');
-            if (document.getElementById('ipSourceVvhan').checked) sources.push('vvhan');
-            if (document.getElementById('ipSourceHostmonit').checked) sources.push('hostmonit');
-            if (document.getElementById('ipSourceBestproxy').checked) sources.push('bestproxy');
-            if (document.getElementById('ipSourceDynamic').checked) sources.push('dynamic');
-            return sources;
+            return Array.from(document.querySelectorAll('[data-source]')).filter(function (button) {
+                return button.classList.contains('active');
+            }).map(function (button) {
+                return button.getAttribute('data-source');
+            });
         }
 
         // [新增] 同步IP版本和运营商选择的UI按钮状态（从URL参数或默认值同步到按钮视觉状态）
@@ -374,38 +405,18 @@
         function syncIPSourcesButtons() {
             const urlParams = new URLSearchParams(window.location.search);
             const ipSourcesParam = urlParams.get('ipSources');
-
             const ipMeta = document.querySelector('meta[name="default-ip-sources"]');
             let selectedSources = (ipMeta ? ipMeta.content : 'vvhan,hostmonit,dynamic').split(',').map(s => s.trim());
             if (ipSourcesParam) {
                 selectedSources = ipSourcesParam.split(',').map(s => s.trim());
             }
-
-            const sourceMap = {
-                'default': 'ipSourceDefault',
-                'vvhan': 'ipSourceVvhan',
-                'hostmonit': 'ipSourceHostmonit',
-                'bestproxy': 'ipSourceBestproxy',
-                'dynamic': 'ipSourceDynamic'
-            };
-
-            for (const source of ['default', 'vvhan', 'hostmonit', 'bestproxy', 'dynamic']) {
-                const btn = document.querySelector('[data-source="' + source + '"]');
-                const checkboxId = sourceMap[source];
-                const checkbox = document.getElementById(checkboxId);
+            document.querySelectorAll('[data-source]').forEach(function (btn) {
+                const source = btn.getAttribute('data-source');
+                const checkbox = document.getElementById(ipSourceInputId(source));
                 const isActive = selectedSources.includes(source);
-
-                if (btn) {
-                    if (isActive) {
-                        btn.classList.add('active');
-                    } else {
-                        btn.classList.remove('active');
-                    }
-                }
-                if (checkbox) {
-                    checkbox.checked = isActive;
-                }
-            }
+                btn.classList.toggle('active', isActive);
+                if (checkbox) checkbox.checked = isActive;
+            });
         }
 
         // ===== 优选域名来源（默认优选域名 / 社区维护优选 / 大型站点域名）=====
@@ -933,8 +944,6 @@
                 if (domainVal) subscriptionUrl += `&customECHDomain=${encodeURIComponent(domainVal)}`;
             }
 
-            // 添加原生地址开关参数
-            subscriptionUrl += '&native=' + (switches.switchNative ? 'yes' : 'no');
             // 添加自定义路径
             if (customPath && customPath !== '/') {
                 subscriptionUrl += `&path=${encodeURIComponent(customPath)}`;

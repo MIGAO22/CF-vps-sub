@@ -259,10 +259,10 @@ edit_sources() {
     local ip domain input domain_input
     ip=$(read_env CF_SUB_DEFAULT_IP_SOURCES 2>/dev/null || echo "vvhan,hostmonit,dynamic")
     domain=$(read_env CF_SUB_DEFAULT_DOMAIN_SOURCES 2>/dev/null || echo "default,community,official")
-    echo "可选 IP 来源：default,vvhan,hostmonit,bestproxy,dynamic"
+    echo "可选 IP 来源：default,vvhan,hostmonit,bestproxy,dynamic,wetest,uouin,xinyitang3,tiancheng,s5gy,gslege,junzhen,svip,loveztm,ymyuuu,yuanxiawan,cmliu,joname1,jiechaocc,ahang39"
     read -r -p "优选 IP 来源 [$ip]: " input
     input=${input:-$ip}
-    if ! validate_sources "$input" "default,vvhan,hostmonit,bestproxy,dynamic"; then
+    if ! validate_sources "$input" "default,vvhan,hostmonit,bestproxy,dynamic,wetest,uouin,xinyitang3,tiancheng,s5gy,gslege,junzhen,svip,loveztm,ymyuuu,yuanxiawan,cmliu,joname1,jiechaocc,ahang39"; then
         fail "IP 来源无效"
         pause
         return

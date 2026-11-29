@@ -515,6 +515,69 @@
             color: var(--secondary-text);
         }
 
+        .page[hidden] { display: none !important; }
+        .page-tabs {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-wrap: wrap;
+            gap: 10px;
+            margin: 0 0 20px;
+        }
+        .page-tab {
+            min-width: 96px;
+            padding: 11px 22px;
+            font-family: inherit;
+            font-size: 15px;
+            font-weight: 700;
+            color: var(--ink-soft);
+            cursor: pointer;
+            border-radius: 999px;
+            border: 1px solid var(--hairline);
+            background: rgba(255, 255, 255, 0.42);
+            -webkit-backdrop-filter: blur(14px);
+            backdrop-filter: blur(14px);
+        }
+        .page-tab.active {
+            color: #fff;
+            border-color: rgba(10, 132, 255, 0.55);
+            background: linear-gradient(135deg, #0a84ff, #34b7ff);
+            box-shadow: 0 10px 24px -12px rgba(10, 132, 255, 0.75);
+        }
+        .settings-card { padding-top: 20px; }
+        .settings-section {
+            padding: 18px 0;
+            border-bottom: 1px solid var(--hairline);
+        }
+        .settings-section:last-child { border-bottom: 0; padding-bottom: 0; }
+        .source-grid,
+        .option-grid,
+        .client-grid {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            width: 100%;
+        }
+        .source-grid .tls-mode-btn,
+        .option-grid .tls-mode-btn,
+        .client-grid .client-btn {
+            flex: 0 1 auto;
+            max-width: 100%;
+            white-space: nowrap;
+        }
+        .source-grid .tls-mode-btn { min-height: 40px; }
+        .option-grid .tls-mode-btn { flex: 1 1 96px; }
+        .client-grid .client-btn { flex: 1 1 120px; }
+        .nested-panel {
+            margin-top: 12px;
+            padding: 12px;
+            border-radius: 18px;
+            background: rgba(255, 255, 255, 0.20);
+            border: 1px solid var(--hairline);
+        }
+        .field-help { color: var(--secondary-text); }
+        .inline-label { margin-top: 14px !important; }
+
         /* ===== 列表行 ===== */
         .list-item {
             position: relative;

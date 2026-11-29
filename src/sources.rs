@@ -1,8 +1,10 @@
 use crate::{
+    catalog,
     config::Config,
     fetch::{FetchError, Fetcher, decode_text, header_map},
-    options::{DEFAULT_IP_URL, IpSource, IspFilters, Options},
+    options::{ALL_IP_SOURCES, DEFAULT_IP_URL, IpSource, IspFilters, Options},
 };
+use futures_util::StreamExt;
 use md5::Digest as Md5Digest;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -340,26 +342,36 @@ impl Sources {
                 }
             }
         } else {
-            let selected = [
-                IpSource::Default,
-                IpSource::Vvhan,
-                IpSource::Hostmonit,
-                IpSource::Bestproxy,
-                IpSource::Dynamic,
-            ]
-            .into_iter()
-            .filter(|source| options.ip_sources.contains(source))
-            .map(|source| async move {
-                let result = match source {
-                    IpSource::Default => self.load_default(Some(DEFAULT_IP_URL)).await,
-                    IpSource::Vvhan => self.load_vvhan().await,
-                    IpSource::Hostmonit => self.load_hostmonit().await,
-                    IpSource::Bestproxy => self.load_bestproxy().await,
-                    IpSource::Dynamic => self.load_dynamic(&options.filters).await,
-                };
-                (source, result)
-            });
-            for (source, result) in futures_util::future::join_all(selected).await {
+            let selected = ALL_IP_SOURCES
+                .iter()
+                .copied()
+                .filter(|source| options.ip_sources.contains(source))
+                .map(|source| async move {
+                    let result = match source {
+                        IpSource::Default => self.load_default(Some(DEFAULT_IP_URL)).await,
+                        IpSource::Vvhan => self.load_vvhan().await,
+                        IpSource::Hostmonit => self.load_hostmonit().await,
+                        IpSource::Bestproxy => self.load_bestproxy().await,
+                        IpSource::Dynamic => self.load_dynamic(&options.filters).await,
+                        _ => {
+                            let info = catalog::IP_SOURCES
+                                .iter()
+                                .find(|info| info.key == source.key())
+                                .expect("IP 来源目录有效");
+                            self.load_ip_list_source(
+                                info.label,
+                                info.url.expect("聚合源必须有 URL"),
+                            )
+                            .await
+                        }
+                    };
+                    (source, result)
+                });
+            let results = futures_util::stream::iter(selected)
+                .buffered(8)
+                .collect::<Vec<_>>()
+                .await;
+            for (source, result) in results {
                 match result {
                     Ok(list) => push(list, false),
                     Err(error) => warn!(?source, %error, "获取优选 IP 失败"),
@@ -416,6 +428,22 @@ impl Sources {
                 break;
             }
         }
+        Ok(entries)
+    }
+
+    async fn load_ip_list_source(
+        &self,
+        label: &str,
+        url: &str,
+    ) -> Result<Vec<SourceEntry>, FetchError> {
+        let text = self.fetcher.success_text(url).await?;
+        let mut entries = parse_ip_list_text(&text, 443);
+        for entry in &mut entries {
+            if entry.name.is_none() {
+                entry.name = Some(format!("{label}_{}", entry.ip));
+            }
+        }
+        entries.truncate(self.config.max_source_entries);
         Ok(entries)
     }
 
@@ -831,6 +859,27 @@ pub fn parse_address_text(text: &str, default_port: u16) -> Vec<SourceEntry> {
     entries
 }
 
+pub fn parse_ip_list_text(text: &str, default_port: u16) -> Vec<SourceEntry> {
+    let mut seen = HashSet::new();
+    let mut entries = Vec::new();
+    for line in text.lines() {
+        let Some(mut entry) = parse_address_line(line) else {
+            continue;
+        };
+        if entry.ip.parse::<IpAddr>().is_err() {
+            continue;
+        }
+        if entry.port.is_none() {
+            entry.port = Some(default_port);
+        }
+        let key = (entry.ip.clone(), entry.port);
+        if seen.insert(key) {
+            entries.push(entry);
+        }
+    }
+    entries
+}
+
 pub fn parse_bestproxy_text(text: &str) -> Vec<SourceEntry> {
     let mut entries = Vec::new();
     for line in text.lines() {
@@ -941,6 +990,18 @@ mod tests {
         assert_eq!(entries[0].ip, "2606:4700:4700::1111");
         assert_eq!(entries[0].port, Some(8443));
         assert_eq!(entries[0].name.as_deref(), Some("CF优选 12.3ms 45.6MB/s"));
+    }
+
+    #[test]
+    fn ip_list_parser_skips_metadata_domains_and_duplicates() {
+        let entries = parse_ip_list_text(
+            "ipv4.list.updated.at#Upd20261129\n104.18.35.20:2083#Canada\n172.64.155.243:8443#Japan\n104.18.35.20:2083#duplicate\n2606:4700:4700::1111\n",
+            443,
+        );
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0].port, Some(2083));
+        assert_eq!(entries[2].ip, "2606:4700:4700::1111");
+        assert_eq!(entries[2].port, Some(443));
     }
 
     #[test]

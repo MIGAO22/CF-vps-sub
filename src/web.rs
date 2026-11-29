@@ -1,4 +1,4 @@
-use crate::config::Config;
+use crate::{catalog::IP_SOURCES, config::Config};
 use axum::{
     body::Body,
     http::{HeaderMap, HeaderValue, StatusCode, header},
@@ -24,6 +24,12 @@ pub fn home_page(config: &Config, password_enabled: bool, csrf_token: &str) -> S
         .replace(
             "__DEFAULT_DOMAIN_SOURCES__",
             &escape_attribute(&config.default_domain_sources),
+        )
+        .replace(
+            "__IP_SOURCE_OPTIONS__",
+            &escape_attribute(
+                &serde_json::to_string(IP_SOURCES).unwrap_or_else(|_| "[]".to_string()),
+            ),
         )
         .replace(
             "__AUTH_CONTROLS__",

@@ -1,3 +1,4 @@
+use crate::catalog::{DOMAIN_SOURCES, IP_SOURCES};
 use anyhow::{Context, Result, bail};
 use clap::Parser;
 use sha2::{Digest, Sha256};
@@ -89,13 +90,19 @@ impl Config {
         let default_ip_sources = normalize_source_list(
             &env_value("CF_SUB_DEFAULT_IP_SOURCES")?
                 .unwrap_or_else(|| "vvhan,hostmonit,dynamic".to_string()),
-            &["default", "vvhan", "hostmonit", "bestproxy", "dynamic"],
+            &IP_SOURCES
+                .iter()
+                .map(|source| source.key)
+                .collect::<Vec<_>>(),
             "CF_SUB_DEFAULT_IP_SOURCES",
         )?;
         let default_domain_sources = normalize_source_list(
             &env_value("CF_SUB_DEFAULT_DOMAIN_SOURCES")?
                 .unwrap_or_else(|| "default,community,official".to_string()),
-            &["default", "community", "official"],
+            &DOMAIN_SOURCES
+                .iter()
+                .map(|source| source.key)
+                .collect::<Vec<_>>(),
             "CF_SUB_DEFAULT_DOMAIN_SOURCES",
         )?;
 
