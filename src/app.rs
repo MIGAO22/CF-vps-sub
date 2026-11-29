@@ -354,7 +354,7 @@ async fn change_password(
     state
         .auth
         .change_password(&form.new_password)
-        .map_err(|error| AppError::internal(error))?;
+        .map_err(AppError::internal)?;
     Ok(web::json_response(json!({ "ok": true })))
 }
 
