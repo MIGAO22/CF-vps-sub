@@ -1,0 +1,383 @@
+/* ===== 液态玻璃登录页 ===== */
+:root{
+    --secondary-text:#5b6573;
+    --page-bg:#f1f6fc;
+    --page-bg-rgb:241,246,252;
+    --ink:#11151b;
+    --hairline:rgba(110,135,165,.18);
+}
+@media (prefers-color-scheme: dark){
+    :root{
+        --secondary-text:#9aa4b2;
+        --page-bg:#05070b;
+        --page-bg-rgb:5,7,11;
+        --ink:#f2f5f9;
+        --hairline:rgba(255,255,255,.09);
+    }
+}
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html{height:100%;height:-webkit-fill-available}
+body{
+    font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display','SF Pro Text','Helvetica Neue',Arial,sans-serif;
+    position:relative;min-height:100vh;min-height:100dvh;
+    padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    color:var(--ink);overflow-x:hidden;-webkit-overflow-scrolling:touch;
+    background:linear-gradient(180deg,#eaf1f9 0%,#f6faff 40%,#f6faff 62%,#edf7f2 100%);
+}
+/* 固定在视口上的水色光晕：登录卡背后一直有颜色可以折射 */
+body::before{
+    content:"";position:fixed;inset:0;z-index:0;pointer-events:none;
+    background:
+        radial-gradient(55% 42% at 10% 6%,rgba(110,190,255,.42),rgba(110,190,255,0) 70%),
+        radial-gradient(48% 38% at 94% 14%,rgba(130,255,200,.36),rgba(130,255,200,0) 72%),
+        radial-gradient(60% 46% at 46% 96%,rgba(170,170,255,.34),rgba(170,170,255,0) 72%),
+        radial-gradient(52% 46% at 50% 44%,rgba(140,215,255,.32),rgba(140,215,255,0) 72%),
+        radial-gradient(40% 30% at 72% 62%,rgba(140,240,255,.24),rgba(140,240,255,0) 70%);
+    animation:auraDrift 30s ease-in-out infinite alternate;
+}
+@keyframes auraDrift{
+    0%{transform:scale(1) translate3d(0,0,0)}
+    50%{transform:scale(1.08) translate3d(1.5%,-1%,0)}
+    100%{transform:scale(1.03) translate3d(-1.5%,1.5%,0)}
+}
+@supports (-webkit-touch-callout:none){body{height:-webkit-fill-available}}
+.main-content{position:relative;z-index:1}
+#bg-wall{position:absolute;top:0;left:0;right:0;width:100%;height:auto;aspect-ratio:16/9;overflow:hidden;background-size:cover;background-position:center center;background-repeat:no-repeat;background-attachment:scroll;z-index:0;pointer-events:none;line-height:0;transition:opacity .5s ease;-webkit-transform:translateZ(0);transform:translateZ(0);-webkit-backface-visibility:hidden;backface-visibility:hidden}
+#bg-wall::before{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(var(--page-bg-rgb),.34) 0%,rgba(var(--page-bg-rgb),0) 34%);pointer-events:none}
+#bg-wall::after{content:"";position:absolute;left:0;right:0;bottom:0;height:240px;background:linear-gradient(to bottom,rgba(var(--page-bg-rgb),0) 0%,rgba(var(--page-bg-rgb),.65) 55%,rgba(var(--page-bg-rgb),1) 100%);pointer-events:none}
+#bg-wall.hidden{display:none}
+
+/* 登录卡片：一块立在照片前、水汪汪的厚玻璃（与主页卡片同一套水体） */
+.login-card{
+    position:relative;isolation:isolate;
+    width:100%;max-width:400px;
+    padding:36px 30px;border-radius:32px;
+    color:var(--ink);overflow:hidden;
+    background:
+        linear-gradient(180deg,rgba(255,255,255,.58) 0%,rgba(238,253,255,.30) 14%,rgba(212,246,255,.17) 38%,rgba(186,234,250,.15) 66%,rgba(156,218,244,.26) 100%),
+        linear-gradient(158deg,rgba(206,248,255,.42) 0%,rgba(168,232,255,.26) 30%,rgba(146,224,236,.20) 62%,rgba(120,204,232,.30) 100%);
+    -webkit-backdrop-filter:blur(26px) saturate(235%) brightness(1.06) contrast(1.04);
+    backdrop-filter:blur(26px) saturate(235%) brightness(1.06) contrast(1.04);
+    border:1px solid rgba(255,255,255,.62);
+    box-shadow:
+        0 32px 64px -28px rgba(9,24,46,.32),
+        0 16px 36px -22px rgba(18,118,170,.28),
+        0 10px 24px -14px rgba(9,24,46,.20),
+        inset 0 1px 1px rgba(255,255,255,1),
+        inset 0 -34px 44px -32px rgba(148,234,255,.85),
+        inset 0 -12px 20px -16px rgba(56,168,214,.38),
+        inset 1px 0 0 rgba(170,230,255,.42),
+        inset -1px 0 0 rgba(255,190,235,.18),
+        inset 0 0 0 1px rgba(255,255,255,.16);
+    transition:transform .4s cubic-bezier(.22,1,.36,1),background .4s ease,box-shadow .4s ease,border-color .4s ease;
+}
+/* 水面：液面亮线 + 涟漪 + 入射柔光 + 反光条 + 水珠 */
+.login-card::before{
+    content:"";position:absolute;inset:0;border-radius:inherit;z-index:-1;pointer-events:none;
+    background:
+        linear-gradient(180deg,rgba(255,255,255,.95) 0%,rgba(255,255,255,0) 3px),
+        radial-gradient(125% 68% at 50% 120%,rgba(255,255,255,0) 0 29%,rgba(255,255,255,.20) 30% 31.6%,rgba(255,255,255,0) 33% 39.5%,rgba(190,240,255,.28) 40.5% 42.2%,rgba(255,255,255,0) 44% 53%,rgba(255,255,255,.16) 54% 55.6%,rgba(255,255,255,0) 58%),
+        radial-gradient(120% 78% at 10% -12%,rgba(255,255,255,.74) 0%,rgba(255,255,255,.18) 30%,rgba(255,255,255,0) 58%),
+        radial-gradient(70% 46% at 92% -8%,rgba(206,246,255,.55) 0%,rgba(206,246,255,0) 58%),
+        linear-gradient(104deg,rgba(255,255,255,0) 36%,rgba(255,255,255,.30) 45%,rgba(255,255,255,.06) 50%,rgba(255,255,255,0) 60%),
+        radial-gradient(circle at 86% 21%,rgba(255,255,255,.96) 0 2.4px,rgba(214,242,255,.42) 3.2px,rgba(112,176,220,.22) 4.6px,rgba(255,255,255,0) 6px),
+        radial-gradient(circle at 82.2% 26.4%,rgba(255,255,255,.88) 0 1.2px,rgba(150,200,235,.24) 2.1px,rgba(255,255,255,0) 3px),
+        radial-gradient(circle at 13.5% 87%,rgba(255,255,255,.92) 0 1.7px,rgba(160,210,240,.26) 2.7px,rgba(255,255,255,0) 3.8px),
+        linear-gradient(0deg,rgba(255,255,255,0) 83%,rgba(216,246,255,.36) 100%);
+}
+/* 水里的光：焦散 */
+.login-card::after{
+    content:"";position:absolute;inset:-40%;border-radius:inherit;z-index:-1;pointer-events:none;opacity:.92;
+    filter:blur(16px);mix-blend-mode:screen;
+    background:
+        radial-gradient(30% 24% at 26% 66%,rgba(120,225,255,.52),rgba(120,225,255,0) 70%),
+        radial-gradient(26% 20% at 70% 78%,rgba(130,255,205,.46),rgba(130,255,205,0) 70%),
+        radial-gradient(22% 17% at 56% 24%,rgba(180,215,255,.44),rgba(180,215,255,0) 72%),
+        radial-gradient(18% 14% at 40% 46%,rgba(205,250,255,.40),rgba(205,250,255,0) 72%),
+        radial-gradient(34% 26% at 84% 42%,rgba(150,235,255,.32),rgba(150,235,255,0) 74%),
+        radial-gradient(28% 22% at 12% 30%,rgba(175,255,230,.28),rgba(175,255,230,0) 74%);
+    animation:loginWater 26s ease-in-out infinite alternate,causticsGlow 9s ease-in-out infinite alternate;
+    transition:filter .6s ease;
+}
+@keyframes loginWater{
+    0%{transform:translate3d(-2%,1%,0) scale(1) rotate(0deg)}
+    50%{transform:translate3d(2%,-1.5%,0) scale(1.06) rotate(2deg)}
+    100%{transform:translate3d(1%,2%,0) scale(1.02) rotate(-2deg)}
+}
+/* 水光的明暗起伏：和主页共用同一套呼吸节奏 */
+@keyframes causticsGlow{
+    0%{opacity:.78}
+    45%{opacity:.98}
+    100%{opacity:.84}
+}
+@media (hover:hover){
+    .login-card:hover{transform:translateY(-2px);border-color:rgba(255,255,255,.78)}
+}
+.login-card h1{position:relative;font-size:26px;font-weight:800;letter-spacing:-.4px;line-height:1.2;text-align:center;margin-bottom:6px;color:var(--ink);text-shadow:0 2px 16px rgba(255,255,255,.9),0 1px 1px rgba(255,255,255,.95)}
+.login-card .sub{position:relative;font-size:14px;line-height:1.5;text-align:center;margin-bottom:28px;color:var(--secondary-text);text-shadow:0 1px 8px rgba(255,255,255,.85)}
+.login-form{position:relative}
+.login-form .form-group{margin-bottom:20px}
+.login-form input{
+    width:100%;padding:14px 16px;font-family:inherit;font-size:17px;color:var(--ink);
+    border-radius:15px;outline:none;-webkit-appearance:none;appearance:none;
+    background:linear-gradient(180deg,rgba(255,255,255,.72) 0%,rgba(255,255,255,.34) 55%,rgba(255,255,255,.50) 100%);
+    border:1px solid rgba(255,255,255,.90);
+    box-shadow:
+        inset 0 1px 0 rgba(255,255,255,1),
+        inset 0 9px 16px -14px rgba(20,60,110,.55),
+        inset 0 -2px 4px rgba(255,255,255,.70),
+        0 1px 2px rgba(9,24,46,.06);
+    transition:background .3s ease,box-shadow .3s ease,border-color .3s ease,transform .2s ease;
+}
+.login-form input::placeholder{color:rgba(90,105,125,.72)}
+.login-form input:focus{
+    background:linear-gradient(180deg,rgba(255,255,255,.88) 0%,rgba(255,255,255,.52) 55%,rgba(255,255,255,.64) 100%);
+    border-color:rgba(10,132,255,.55);
+    box-shadow:
+        inset 0 1px 0 rgba(255,255,255,1),
+        0 0 0 4px rgba(10,132,255,.16),
+        0 8px 20px -14px rgba(10,132,255,.55);
+    transform:translateY(-1px);
+}
+/* 进入按钮：一颗注满蓝色水玻璃的胶囊 */
+.login-form button{
+    position:relative;width:100%;margin-top:8px;padding:15px;
+    font-family:inherit;font-size:17px;font-weight:700;letter-spacing:.2px;color:#fff;
+    cursor:pointer;-webkit-appearance:none;appearance:none;
+    border-radius:16px;border:1px solid rgba(255,255,255,.45);
+    text-shadow:0 1px 2px rgba(0,40,90,.35);
+    background:
+        linear-gradient(180deg,rgba(255,255,255,.78) 0%,rgba(255,255,255,.20) 16%,rgba(255,255,255,.02) 38%,rgba(0,0,0,.12) 100%),
+        linear-gradient(112deg,rgba(255,255,255,0) 30%,rgba(255,255,255,.30) 44%,rgba(255,255,255,0) 58%),
+        linear-gradient(180deg,#7ad8ff 0%,#2f9dff 40%,#0a72f0 74%,#0057cc 100%);
+    box-shadow:
+        0 10px 24px -10px rgba(10,100,220,.75),
+        0 2px 6px -2px rgba(9,24,46,.25),
+        inset 0 1px 0 rgba(255,255,255,.75),
+        inset 0 -3px 6px rgba(0,40,100,.35);
+    transition:transform .2s cubic-bezier(.34,1.4,.64,1),box-shadow .25s ease,filter .25s ease;
+}
+.login-form button:hover{filter:brightness(1.06) saturate(1.05)}
+.login-form button:active{
+    transform:scale(.972);
+    box-shadow:0 4px 12px -8px rgba(10,100,220,.7),inset 0 2px 8px rgba(0,40,100,.35),inset 0 1px 0 rgba(255,255,255,.55);
+}
+.err{position:relative;margin-top:14px;font-size:13px;text-align:center;color:#ff3b30}
+
+/* 悬浮玻璃胶囊 */
+.bg-toggle{
+    position:fixed;top:16px;right:16px;z-index:9999;
+    display:flex;align-items:center;gap:9px;padding:8px 14px;border-radius:22px;
+    font-size:13px;font-weight:600;letter-spacing:.2px;color:var(--ink);
+    cursor:pointer;user-select:none;-webkit-user-select:none;
+    background:
+        linear-gradient(180deg,rgba(255,255,255,.72) 0%,rgba(255,255,255,.28) 46%,rgba(255,255,255,.38) 100%),
+        linear-gradient(160deg,rgba(255,255,255,.24),rgba(255,255,255,.10));
+    -webkit-backdrop-filter:blur(18px) saturate(190%) brightness(1.06);
+    backdrop-filter:blur(18px) saturate(190%) brightness(1.06);
+    border:1px solid rgba(255,255,255,.72);
+    box-shadow:0 10px 24px -12px rgba(9,24,46,.42),0 2px 6px -2px rgba(9,24,46,.16),inset 0 1px 0 rgba(255,255,255,.95);
+    transition:transform .25s ease,box-shadow .25s ease,background .25s ease;
+}
+.bg-toggle:active{transform:scale(.96)}
+.bg-toggle .mini-switch{
+    --sw-w:40px;--sw-h:24px;--sw-pad:3px;--sw-bd:1px;
+    position:relative;isolation:isolate;width:var(--sw-w);height:var(--sw-h);flex:0 0 auto;border-radius:999px;cursor:pointer;
+    background:linear-gradient(180deg,rgba(120,155,200,.70) 0%,rgba(145,175,210,.55) 45%,rgba(185,210,238,.50) 100%);
+    border:var(--sw-bd) solid rgba(255,255,255,.82);
+    box-shadow:inset 0 4px 7px rgba(20,50,90,.45),inset 0 -2px 3px rgba(255,255,255,.85),inset 0 0 10px rgba(40,80,130,.12),0 2px 5px rgba(9,24,46,.14);
+    transition:background .45s ease,box-shadow .45s ease,border-color .3s ease;
+}
+.bg-toggle .mini-switch::before{
+    content:"";position:absolute;inset:0;z-index:1;border-radius:inherit;
+    background:
+        radial-gradient(circle at 19% 66%,rgba(255,255,255,.85) 0 5%,rgba(255,255,255,0) 6.5%),
+        radial-gradient(circle at 32% 38%,rgba(255,255,255,.65) 0 3.5%,rgba(255,255,255,0) 5%),
+        radial-gradient(72% 120% at 18% 8%,rgba(255,255,255,.96) 0%,rgba(255,255,255,.26) 30%,rgba(255,255,255,0) 58%),
+        linear-gradient(180deg,rgba(255,255,255,0) 10%,rgba(255,255,255,.48) 18%,rgba(255,255,255,0) 30%),
+        linear-gradient(180deg,#d6ffe6 0%,#7cf0ad 18%,#38d97c 46%,#17b457 72%,#0b8f42 100%);
+    box-shadow:inset 0 3px 3px rgba(255,255,255,.60),inset 0 -7px 11px rgba(0,70,30,.34),inset 0 0 0 1px rgba(255,255,255,.20);
+    opacity:0;transform:scale(.92);transition:opacity .4s ease,transform .5s cubic-bezier(.34,1.4,.5,1);
+}
+.bg-toggle .mini-switch.active::before{opacity:1;transform:scale(1)}
+.bg-toggle .mini-switch::after{
+    content:"";position:absolute;top:calc(var(--sw-pad) - var(--sw-bd));left:calc(var(--sw-pad) - var(--sw-bd));z-index:2;
+    width:calc(var(--sw-h) - var(--sw-pad)*2);height:calc(var(--sw-h) - var(--sw-pad)*2);border-radius:50%;
+    background:
+        radial-gradient(circle at 30% 22%,rgba(255,255,255,1) 0%,rgba(255,255,255,.94) 9%,rgba(255,255,255,.52) 28%,rgba(255,255,255,.16) 50%,rgba(255,255,255,.34) 74%,rgba(255,255,255,.80) 100%),
+        linear-gradient(160deg,rgba(255,255,255,.80) 0%,rgba(226,240,255,.45) 58%,rgba(255,255,255,.75) 100%);
+    border:.5px solid rgba(255,255,255,.82);
+    box-shadow:0 2px 5px rgba(3,15,35,.28),inset 0 1px 1px rgba(255,255,255,.95),inset 0 -2px 3px rgba(90,130,175,.22),inset 0 0 0 .5px rgba(255,255,255,.55);
+    transition:transform .45s cubic-bezier(.34,1.56,.64,1);
+}
+.bg-toggle .mini-switch.active::after{transform:translateX(calc(var(--sw-w) - var(--sw-h)))}
+
+/* 背景关闭：不透明底材 + 保留玻璃高光 */
+body.no-bg{background:linear-gradient(180deg,#eef4fb 0%,#f8fbff 50%,#f0f7f4 100%)}
+body.no-bg::before{display:none}
+body.no-bg .login-card{
+    /* 没有照片可折射时，靠渐变本身做出水体 */
+    background:
+        linear-gradient(180deg,rgba(255,255,255,.98) 0%,rgba(243,253,255,.96) 18%,rgba(228,247,255,.95) 58%,rgba(212,240,255,.96) 100%),
+        linear-gradient(158deg,rgba(214,248,255,.60) 0%,rgba(178,234,255,.42) 36%,rgba(148,224,240,.36) 100%);
+    -webkit-backdrop-filter:none;backdrop-filter:none;
+    border-color:rgba(255,255,255,.95);
+    box-shadow:0 24px 50px -30px rgba(9,24,46,.35),0 14px 30px -22px rgba(18,118,170,.26),inset 0 1px 0 #fff,inset 0 -34px 44px -32px rgba(198,240,255,.95);
+}
+body.no-bg .login-card::after{opacity:.5;filter:blur(22px)}
+body.no-bg .login-form input{background:#f6f9fd;-webkit-backdrop-filter:none;backdrop-filter:none;border-color:rgba(0,0,0,.06)}
+body.no-bg .bg-toggle{background:linear-gradient(180deg,#ffffff,#eef3f9);border-color:rgba(0,0,0,.08);-webkit-backdrop-filter:none;backdrop-filter:none}
+
+/* 深色模式 */
+@media (prefers-color-scheme:dark){
+    body{
+        background:linear-gradient(180deg,#05070b 0%,#0b1018 45%,#08120f 100%);
+    }
+    body::before{
+        background:
+            radial-gradient(55% 42% at 10% 6%,rgba(30,90,160,.60),rgba(30,90,160,0) 70%),
+            radial-gradient(48% 38% at 94% 14%,rgba(20,170,120,.45),rgba(20,170,120,0) 72%),
+            radial-gradient(60% 46% at 46% 96%,rgba(80,80,210,.45),rgba(80,80,210,0) 72%),
+            radial-gradient(40% 30% at 72% 62%,rgba(40,160,200,.30),rgba(40,160,200,0) 70%);
+    }
+    .login-card{
+        /* 深水 */
+        background:
+            linear-gradient(180deg,rgba(74,98,118,.58) 0%,rgba(36,52,66,.56) 16%,rgba(20,34,46,.56) 44%,rgba(14,30,42,.62) 74%,rgba(10,42,56,.68) 100%),
+            linear-gradient(158deg,rgba(42,82,100,.34) 0%,rgba(26,50,68,.28) 34%,rgba(18,34,48,.26) 62%,rgba(22,68,88,.32) 100%);
+        -webkit-backdrop-filter:blur(24px) saturate(200%) brightness(.94) contrast(1.05);
+        backdrop-filter:blur(24px) saturate(200%) brightness(.94) contrast(1.05);
+        border-color:rgba(178,234,255,.22);
+        box-shadow:
+            0 32px 64px -28px rgba(0,0,0,.9),
+            0 18px 40px -24px rgba(30,180,220,.26),
+            inset 0 1px 1px rgba(206,244,255,.34),
+            inset 0 -34px 44px -32px rgba(88,200,240,.30),
+            inset 0 -12px 20px -16px rgba(28,148,190,.30),
+            inset 0 0 0 1px rgba(255,255,255,.05);
+    }
+    .login-card::before{
+        background:
+            linear-gradient(180deg,rgba(200,245,255,.42) 0%,rgba(200,245,255,0) 3px),
+            radial-gradient(125% 68% at 50% 120%,rgba(120,220,255,0) 0 29%,rgba(140,225,255,.14) 30% 31.6%,rgba(120,220,255,0) 33% 39.5%,rgba(120,228,255,.17) 40.5% 42.2%,rgba(120,220,255,0) 44% 53%,rgba(120,220,255,.10) 54% 55.6%,rgba(120,220,255,0) 58%),
+            radial-gradient(120% 78% at 10% -12%,rgba(255,255,255,.26) 0%,rgba(255,255,255,.06) 34%,rgba(255,255,255,0) 62%),
+            radial-gradient(70% 46% at 92% -8%,rgba(150,225,255,.20) 0%,rgba(150,225,255,0) 58%),
+            linear-gradient(104deg,rgba(255,255,255,0) 36%,rgba(190,235,255,.16) 45%,rgba(190,235,255,.03) 50%,rgba(255,255,255,0) 60%),
+            radial-gradient(circle at 86% 21%,rgba(240,252,255,.58) 0 2.4px,rgba(120,195,235,.20) 3.6px,rgba(255,255,255,0) 5.8px),
+            radial-gradient(circle at 82.2% 26.4%,rgba(235,250,255,.42) 0 1.2px,rgba(255,255,255,0) 3px),
+            radial-gradient(circle at 13.5% 87%,rgba(235,250,255,.46) 0 1.7px,rgba(120,195,235,.18) 2.8px,rgba(255,255,255,0) 4px),
+            linear-gradient(0deg,rgba(255,255,255,0) 83%,rgba(140,220,255,.18) 100%);
+    }
+    .login-card::after{
+        opacity:.82;filter:blur(18px);
+        background:
+            radial-gradient(30% 24% at 26% 66%,rgba(60,205,255,.42),rgba(60,205,255,0) 70%),
+            radial-gradient(26% 20% at 70% 78%,rgba(60,255,180,.36),rgba(60,255,180,0) 70%),
+            radial-gradient(22% 17% at 56% 24%,rgba(120,165,255,.36),rgba(120,165,255,0) 72%),
+            radial-gradient(18% 14% at 40% 46%,rgba(150,235,255,.30),rgba(150,235,255,0) 72%),
+            radial-gradient(34% 26% at 84% 42%,rgba(80,225,255,.24),rgba(80,225,255,0) 74%),
+            radial-gradient(28% 22% at 12% 30%,rgba(90,255,210,.22),rgba(90,255,210,0) 74%);
+    }
+    .login-card h1{text-shadow:0 2px 20px rgba(0,0,0,.85),0 1px 1px rgba(0,0,0,.9)}
+    .login-card .sub{text-shadow:0 1px 10px rgba(0,0,0,.9)}
+    .login-form input{
+        background:linear-gradient(180deg,rgba(72,82,98,.72) 0%,rgba(40,47,58,.68) 55%,rgba(52,60,74,.70) 100%);
+        border-color:rgba(255,255,255,.20);color:var(--ink);
+        box-shadow:inset 0 1px 0 rgba(255,255,255,.18),inset 0 9px 16px -14px rgba(0,0,0,.7),0 1px 2px rgba(0,0,0,.3);
+    }
+    .login-form input::placeholder{color:rgba(200,210,225,.55)}
+    .login-form input:focus{
+        background:linear-gradient(180deg,rgba(84,96,116,.80) 0%,rgba(46,55,68,.76) 55%,rgba(58,68,84,.78) 100%);
+        border-color:rgba(90,200,250,.60);
+        box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 0 0 4px rgba(90,200,250,.16);
+    }
+    .bg-toggle{
+        background:
+            linear-gradient(180deg,rgba(255,255,255,.18) 0%,rgba(255,255,255,.05) 46%,rgba(255,255,255,.09) 100%),
+            linear-gradient(160deg,rgba(255,255,255,.06),rgba(255,255,255,.02));
+        border-color:rgba(255,255,255,.22);color:var(--ink);
+        box-shadow:0 10px 24px -12px rgba(0,0,0,.85),inset 0 1px 0 rgba(255,255,255,.22);
+    }
+    .bg-toggle .mini-switch{
+        background:linear-gradient(180deg,rgba(160,195,235,.22) 0%,rgba(90,120,160,.10) 36%,rgba(120,170,220,.10) 74%,rgba(200,230,255,.16) 100%),linear-gradient(180deg,rgba(26,33,44,.92),rgba(14,19,27,.92));
+        border-color:rgba(255,255,255,.22);
+        box-shadow:inset 0 3px 6px rgba(0,0,0,.72),inset 0 -2px 4px rgba(180,220,255,.14),inset 0 0 0 1px rgba(255,255,255,.06);
+    }
+    .bg-toggle .mini-switch::after{
+        background:
+            radial-gradient(circle at 30% 22%,rgba(255,255,255,.98) 0%,rgba(255,255,255,.88) 10%,rgba(255,255,255,.42) 30%,rgba(255,255,255,.10) 52%,rgba(255,255,255,.26) 76%,rgba(255,255,255,.72) 100%),
+            linear-gradient(160deg,rgba(255,255,255,.62) 0%,rgba(180,205,232,.28) 60%,rgba(255,255,255,.55) 100%);
+        border-color:rgba(255,255,255,.45);
+        box-shadow:0 2px 5px rgba(0,0,0,.65),inset 0 1px 1px rgba(255,255,255,.70),inset 0 -2px 3px rgba(40,70,110,.35),inset 0 0 0 .5px rgba(255,255,255,.25);
+    }
+    body.no-bg{background:linear-gradient(180deg,#05070b 0%,#0b1018 50%,#08120f 100%)}
+    body.no-bg .login-card{
+        background:
+            linear-gradient(180deg,rgba(30,42,56,1) 0%,rgba(20,30,42,1) 40%,rgba(11,32,44,1) 100%),
+            linear-gradient(158deg,rgba(34,76,96,.55) 0%,rgba(12,36,50,.55) 100%);
+        border-color:rgba(150,220,255,.16);
+        box-shadow:0 20px 44px -28px rgba(0,0,0,.8),0 12px 28px -20px rgba(30,180,220,.22),inset 0 1px 0 rgba(200,240,255,.22),inset 0 -34px 44px -32px rgba(88,200,240,.24);
+    }
+    body.no-bg .login-card::after{opacity:.62}
+    body.no-bg .login-form input{background:#1b222c;border-color:rgba(255,255,255,.10)}
+    body.no-bg .bg-toggle{background:linear-gradient(180deg,#232c38,#1a212a);border-color:rgba(255,255,255,.10)}
+}
+
+@media (prefers-reduced-motion:reduce){
+    body::before,.login-card,.login-card::before,.login-card::after,.login-form input,.login-form button,.bg-toggle,.bg-toggle .mini-switch,.bg-toggle .mini-switch::before,.bg-toggle .mini-switch::after{animation:none!important;transition:none!important}
+}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+    .login-card{
+        background:
+            linear-gradient(180deg,#ffffff 0%,#f4fdff 20%,#e8f8ff 62%,#ddf0ff 100%),
+            linear-gradient(158deg,rgba(206,240,255,.75) 0%,rgba(160,222,245,.55) 100%);
+    }
+    .login-card::after{opacity:.5;filter:blur(22px)}
+    .login-form input{background:rgba(255,255,255,.94)}
+}
+@media print{
+    #bg-wall,.bg-toggle{display:none!important}
+    body{background:#ffffff!important;color:#000000!important}
+    .login-card{box-shadow:none!important;border:1px solid #cccccc!important;background:#ffffff!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+    .login-card::before,.login-card::after{display:none!important}
+}
+
+        /* ===== 水波尾迹（跟随鼠标/手指的涟漪覆盖层） ===== */
+        #water-ripple {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 9998;          /* 在右上角胶囊(9999)下面，不挡按钮 */
+            display: block;
+            pointer-events: none;
+            -webkit-user-select: none;
+            user-select: none;
+        }
+        @media (prefers-reduced-motion: reduce) {
+            #water-ripple { display: none !important; }
+        }
+        @media print {
+            #water-ripple { display: none !important; }
+        }
+
+        /* ===== 水波尾迹（跟随鼠标/手指的涟漪覆盖层） ===== */
+        #water-ripple {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 9998;          /* 在右上角胶囊(9999)下面，不挡按钮 */
+            display: block;
+            pointer-events: none;
+            -webkit-user-select: none;
+            user-select: none;
+        }
+        @media (prefers-reduced-motion: reduce) {
+            #water-ripple { display: none !important; }
+        }
+        @media print {
+            #water-ripple { display: none !important; }
+        }

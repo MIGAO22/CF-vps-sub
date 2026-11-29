@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="converter-url" content="__CONVERTER_URL__">
+    <meta name="csrf-token" content="__CSRF_TOKEN__">
+    <title>CF VPS 订阅</title>
+
+  <link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+    <!-- 背景墙图片 -->
+    <div id="bg-wall"></div>
+
+    <!-- 右上角背景开关 -->
+    <div class="bg-toggle" id="bgToggle" data-action="toggleBackground" data-args="[]">
+        <span>切换背景</span>
+        <div class="mini-switch active" id="bgSwitch"></div>
+    </div>
+
+    <!-- 背景开关正下方的退出登录 -->
+    __AUTH_CONTROLS__
+
+    <div class="container">
+        <div class="header">
+            <h1>CF VPS 订阅</h1>
+            <p>Cloudflare 优选节点 • VPS 自建订阅</p>
+        </div>
+
+        <div class="card">
+            <div class="form-group">
+                <label>域名</label>
+                <input type="text" id="domain" placeholder="请输入您的域名">
+            </div>
+
+            <div class="form-group">
+                <label>UUID/Password</label>
+                <input type="text" id="uuid" placeholder="请输入UUID或Password">
+            </div>
+
+            <div class="form-group" id="pathFormGroup">
+                <label id="pathLabel">WebSocket路径（可选）</label>
+                <input type="text" id="customPath" placeholder="留空则使用默认路径 /" value="/">
+                <small id="pathDesc" style="display: block; margin-top: 6px; color: var(--secondary-text); font-size: 13px;">自定义WebSocket路径，例如：/v2ray 或 /</small>
+            </div>
+
+            <div class="list-item" data-action="toggleSwitch" data-args="[&quot;switchDomain&quot;]">
+                <div>
+                    <div class="list-item-label">启用优选域名</div>
+                </div>
+                <div class="switch active" id="switchDomain"></div>
+            </div>
+
+            <!-- 优选域名来源多选按钮组 -->
+            <div class="form-group" id="domainSourceGroup" style="margin-top: 12px;">
+                <label>优选域名来源（可多选，至少选一个）</label>
+                <div style="margin-top: 8px; display: flex; gap: 8px; flex-wrap: wrap;">
+                    <div class="tls-mode-btn active" data-domain-source="default" data-action="toggleDomainSource" data-args="[&quot;default&quot;]">
+                        <span>默认优选域名</span>
+                    </div>
+                    <div class="tls-mode-btn active" data-domain-source="community" data-action="toggleDomainSource" data-args="[&quot;community&quot;]">
+                        <span>社区维护优选</span>
+                    </div>
+                    <div class="tls-mode-btn active" data-domain-source="official" data-action="toggleDomainSource" data-args="[&quot;official&quot;]">
+                        <span>大型站点域名</span>
+                    </div>
+                </div>
+                <input type="hidden" id="domainSourceDefault" checked>
+                <input type="hidden" id="domainSourceCommunity" checked>
+                <input type="hidden" id="domainSourceOfficial" checked>
+            </div>
+
+            <!-- 优选IP来源多选按钮组 -->
+            <div class="form-group" style="margin-top: 12px;">
+                <label>优选IP来源（可多选，至少选一个）</label>
+                <div style="margin-top: 8px; display: flex; gap: 8px; flex-wrap: wrap;">
+                    <div class="tls-mode-btn" data-source="default" data-action="toggleIPSource" data-args="[&quot;default&quot;]">
+                        <span>GitHub 优选IP</span>
+                    </div>
+                    <div class="tls-mode-btn active" data-source="vvhan" data-action="toggleIPSource" data-args="[&quot;vvhan&quot;]">
+                        <span>VPS789 三网优选</span>
+                    </div>
+                    <div class="tls-mode-btn active" data-source="hostmonit" data-action="toggleIPSource" data-args="[&quot;hostmonit&quot;]">
+                        <span>VPS789 综合优选</span>
+                    </div>
+                    <div class="tls-mode-btn" data-source="bestproxy" data-action="toggleIPSource" data-args="[&quot;bestproxy&quot;]">
+                        <span>CF 反代IP池</span>
+                    </div>
+                    <div class="tls-mode-btn active" data-source="dynamic" data-action="toggleIPSource" data-args="[&quot;dynamic&quot;]">
+                        <span>Uouin 动态优选</span>
+                    </div>
+                </div>
+                <input type="hidden" id="ipSourceDefault">
+                <input type="hidden" id="ipSourceVvhan" checked>
+                <input type="hidden" id="ipSourceHostmonit" checked>
+                <input type="hidden" id="ipSourceBestproxy">
+                <input type="hidden" id="ipSourceDynamic" checked>
+            </div>
+
+            <div class="form-group" style="margin-top: 24px;">
+                <label>协议选择</label>
+                <div style="margin-top: 8px; display: flex; gap: 8px;">
+                    <div class="tls-mode-btn active" data-proto="vl" data-action="selectProto" data-args="[&quot;vl&quot;]">
+                        <span>VLESS</span>
+                    </div>
+                    <div class="tls-mode-btn" data-proto="tj" data-action="selectProto" data-args="[&quot;tj&quot;]">
+                        <span>Trojan</span>
+                    </div>
+                    <div class="tls-mode-btn" data-proto="vm" data-action="selectProto" data-args="[&quot;vm&quot;]">
+                        <span>VMess</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="list-item" data-action="toggleSwitch" data-args="[&quot;switchNative&quot;]" style="margin-top: 8px;">
+                <div>
+                    <div class="list-item-label">节点中带原生地址</div>
+                    <div class="list-item-description">开启后节点中会包含当前 VPS 服务域名地址，关闭则不包含</div>
+                </div>
+                <div class="switch active" id="switchNative"></div>
+            </div>
+
+            <!-- TLS端口模式容器（gRPC模式下隐藏） -->
+            <div id="tlsPortModeContainer">
+                <div class="form-group" style="margin-top: 8px;">
+                    <label>TLS 端口模式</label>
+                <div style="margin-top: 8px; display: flex; gap: 8px;">
+                    <!-- 选项1: 标准模式 -->
+                    <div class="tls-mode-btn active" data-mode="std" data-action="selectTLSMode" data-args="[&quot;std&quot;]">
+                        <span>标准模式</span>
+                    </div>
+                    <!-- 选项2: 全端口模式 -->
+                    <div class="tls-mode-btn" data-mode="all" data-action="selectTLSMode" data-args="[&quot;all&quot;]">
+                        <span>全端口模式</span>
+                    </div>
+                    <!-- 选项3: 选择模式 -->
+                    <div class="tls-mode-btn" data-mode="sel" data-action="selectTLSMode" data-args="[&quot;sel&quot;]">
+                        <span>选择模式</span>
+                    </div>
+                </div>
+                <!-- 标准/选择模式显示子开关（全端口模式隐藏），文案随模式动态切换 -->
+                <div id="tlsEncPanel" style="margin-top: 12px; display: none;">
+                    <div class="list-item" data-action="toggleSwitch" data-args="[&quot;switchTLSEnc&quot;]">
+                        <div>
+                            <div class="list-item-label" id="tlsEncLabel">仅加密端口</div>
+                            <div class="list-item-description" id="tlsEncDesc">打开：仅生成加密端口(443/2053/2083/2087/2096/8443)；关闭：仅生成非加密端口(80/8080/8880/2052/2082/2086/2095)</div>
+                        </div>
+                        <div class="switch active" id="switchTLSEnc"></div>
+                    </div>
+                </div>
+            </div>
+            </div>
+            <!-- 结束 TLS端口模式容器 -->
+
+            <div class="form-group" style="margin-top: 16px;">
+                <label>传输模式</label>
+                <div style="margin-top: 8px; display: flex; gap: 8px;">
+                    <div class="tls-mode-btn active" data-type="xhttp" data-action="selectTransport" data-args="[&quot;xhttp&quot;]">
+                        <span>XHTTP</span>
+                    </div>
+                    <div class="tls-mode-btn" data-type="ws" data-action="selectTransport" data-args="[&quot;ws&quot;]">
+                        <span>WebSocket</span>
+                    </div>
+                    <div class="tls-mode-btn" data-type="grpc" data-action="selectTransport" data-args="[&quot;grpc&quot;]">
+                        <span>gRPC</span>
+                    </div>
+                </div>
+
+                <!-- gRPC选项组 -->
+                <div class="form-group" id="grpcOptionsGroup" style="margin-top: 12px; display: none;">
+                    <label>gRPC 服务名（Service Name）</label>
+                    <input type="text" id="grpcServiceName" placeholder="例如: grpc-service" style="font-size: 14px;">
+                    <small style="display: block; margin-top: 6px; color: var(--secondary-text); font-size: 13px;">gRPC 服务名称，客户端需配置相同的 Service Name</small>
+                    <label style="margin-top: 12px; display: block;">gRPC 多路复用模式</label>
+                    <input type="text" id="grpcMode" placeholder="gun" value="gun" style="font-size: 14px;">
+                    <small style="display: block; margin-top: 6px; color: var(--secondary-text); font-size: 13px;">gun: 枪斗术多路复用(Clash兼容) / multi: 多路复用(部分客户端不支持)</small>
+                </div>
+
+                <!-- gRPC TLS端口选择：443/80/两者混合（三按钮选择，样式与传输模式/协议选择一致） -->
+                <div style="margin-top: 12px;" id="grpcTlsSwitchContainer">
+                    <label>gRPC TLS 端口</label>
+                    <div style="margin-top: 8px; display: flex; gap: 8px;">
+                        <div class="tls-mode-btn active" data-grpc-port="443" data-action="selectGrpcPortMode" data-args="[&quot;443&quot;]">
+                            <span>443</span>
+                        </div>
+                        <div class="tls-mode-btn" data-grpc-port="80" data-action="selectGrpcPortMode" data-args="[&quot;80&quot;]">
+                            <span>80</span>
+                        </div>
+                        <div class="tls-mode-btn" data-grpc-port="both" data-action="selectGrpcPortMode" data-args="[&quot;both&quot;]">
+                            <span>443+80</span>
+                        </div>
+                    </div>
+                    <small style="display: block; margin-top: 6px; color: var(--secondary-text); font-size: 13px;">选择gRPC节点使用的端口：443(加密/TLS) / 80(非加密) / 两者混合(同时生成两种端口节点)</small>
+                </div>
+            </div>
+
+            <div class="form-group" style="margin-top: 24px;">
+                <label>客户端选择</label>
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; margin-top: 8px;">
+                    <button type="button" class="client-btn" data-action="generateClientLink" data-args="[&quot;clash&quot;,&quot;CLASH&quot;]">CLASH</button>
+                    <button type="button" class="client-btn" data-action="generateClientLink" data-args="[&quot;clash&quot;,&quot;STASH&quot;]">STASH</button>
+                    <button type="button" class="client-btn" data-action="generateClientLink" data-args="[&quot;surge&quot;,&quot;SURGE&quot;]">SURGE</button>
+                    <button type="button" class="client-btn" data-action="generateClientLink" data-args="[&quot;sing-box&quot;,&quot;SING-BOX&quot;]">SING-BOX</button>
+                    <button type="button" class="client-btn" data-action="generateClientLink" data-args="[&quot;loon&quot;,&quot;LOON&quot;]">LOON</button>
+                    <button type="button" class="client-btn" data-action="generateClientLink" data-args="[&quot;quanx&quot;,&quot;QUANTUMULT X&quot;]" style="font-size: 13px;">QUANTUMULT X</button>
+                    <button type="button" class="client-btn" data-action="generateClientLink" data-args="[&quot;v2ray&quot;,&quot;V2RAY&quot;]">V2RAY</button>
+                    <button type="button" class="client-btn" data-action="generateClientLink" data-args="[&quot;v2ray&quot;,&quot;V2RAYNG&quot;]">V2RAYNG</button>
+                    <button type="button" class="client-btn" data-action="generateClientLink" data-args="[&quot;v2ray&quot;,&quot;NEKORAY&quot;]">NEKORAY</button>
+                    <button type="button" class="client-btn" data-action="generateClientLink" data-args="[&quot;v2ray&quot;,&quot;Shadowrocket&quot;]" style="font-size: 13px;">Shadowrocket</button>
+                </div>
+                <div class="form-group" style="margin-top: 16px;">
+                    <label>自定义订阅转换地址（可选）</label>
+                    <input type="text" id="customConvertUrl" placeholder="留空则使用 CF_SUB_CONVERTER_URL 配置的转换地址" value="__CONVERTER_URL__">
+                    <div style="font-size: 12px; color: var(--secondary-text); margin-top: 4px;">可在 VPS 环境变量 CF_SUB_CONVERTER_URL 中配置默认订阅转换地址。</div>
+                </div>
+                <div class="result-url" id="clientSubscriptionUrl"></div>
+                <!-- 节点数量预览 -->
+                <div id="nodeCountPreview"></div>
+                <!-- 二维码显示区域 -->
+                <div id="qrCodeContainer">
+                    <div class="qr-tip">扫码快速添加订阅</div>
+                    <div id="qrCode"></div>
+                </div>
+                <!-- 复制按钮 -->
+                <button class="copy-btn" id="copyUrlBtn" style="display: none;" data-action="copySubscriptionUrl" data-args="[]">复制链接</button>
+            </div>
+
+            <div class="form-group">
+                <label>IP版本选择</label>
+                <div style="display: flex; gap: 8px; margin-top: 8px;">
+                    <div class="tls-mode-btn active" data-ip="ipv4" data-action="toggleIPVersion" data-args="[&quot;ipv4&quot;]">
+                        <span>IPv4</span>
+                    </div>
+                    <div class="tls-mode-btn active" data-ip="ipv6" data-action="toggleIPVersion" data-args="[&quot;ipv6&quot;]">
+                        <span>IPv6</span>
+                    </div>
+                </div>
+                <!-- 保留隐藏复选框以兼容现有JS逻辑 -->
+                <input type="checkbox" id="ipv4Enabled" checked style="display:none;">
+                <input type="checkbox" id="ipv6Enabled" checked style="display:none;">
+            </div>
+
+            <div class="form-group">
+                <label>运营商选择</label>
+                <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px;">
+                    <div class="tls-mode-btn active" data-isp="mobile" data-action="toggleISP" data-args="[&quot;mobile&quot;]">
+                        <span>移动</span>
+                    </div>
+                    <div class="tls-mode-btn active" data-isp="unicom" data-action="toggleISP" data-args="[&quot;unicom&quot;]">
+                        <span>联通</span>
+                    </div>
+                    <div class="tls-mode-btn active" data-isp="telecom" data-action="toggleISP" data-args="[&quot;telecom&quot;]">
+                        <span>电信</span>
+                    </div>
+                </div>
+                <!-- 保留隐藏复选框以兼容现有JS逻辑 -->
+                <input type="checkbox" id="ispMobile" checked style="display:none;">
+                <input type="checkbox" id="ispUnicom" checked style="display:none;">
+                <input type="checkbox" id="ispTelecom" checked style="display:none;">
+            </div>
+
+            <div class="list-item" data-action="toggleSwitch" data-args="[&quot;switchECH&quot;]" style="margin-top: 8px;">
+                <div>
+                    <div class="list-item-label">ECH (Encrypted Client Hello)</div>
+                    <div class="list-item-description">启用后节点链接将携带 ECH 参数，需客户端支持；开启时自动仅TLS</div>
+                </div>
+                <div class="switch" id="switchECH"></div>
+            </div>
+
+            <div class="form-group" id="echOptionsGroup" style="margin-top: 12px; display: none;">
+                <label>ECH 自定义 DNS（可选）</label>
+                <input type="text" id="customDNS" placeholder="例如: https://dns.joeyblog.eu.org/joeyblog" style="font-size: 14px;">
+                <small style="display: block; margin-top: 6px; color: var(--secondary-text); font-size: 13px;">用于 ECH 配置查询的 DoH 地址</small>
+                <label style="margin-top: 12px; display: block;">ECH 域名（可选）</label>
+                <input type="text" id="customECHDomain" placeholder="例如: cloudflare-ech.com" style="font-size: 14px;">
+            </div>
+        </div>
+        <div class="hint-card">
+            <div class="hint-title">VPS 部署提示</div>
+            ① 在 VPS 的 <code>/etc/cf-vps-sub.env</code> 中设置 <code>CF_SUB_PASSWORD</code>；<br>
+            ② 使用 systemd 管理服务，并通过 Nginx/Caddy 配置 HTTPS；<br>
+            ③ 订阅路径 <code>/UUID/sub</code> 默认公开，UUID 即访问凭据；<br>
+            ④ 如需订阅也要求登录，请设置 <code>CF_SUB_REQUIRE_AUTH_SUB=true</code>。
+        </div>
+
+    </div>
+
+    <!-- QR码生成库 -->
+
+    <!-- ========== 跨设备适配脚本：电脑/安卓/苹果 ========== -->
+
+    <script src="/assets/qrcode.min.js" defer></script>
+    <script src="/assets/app.js" defer></script>
+</body>
+</html>

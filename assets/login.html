@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>欢迎回来</title>
+
+  <link rel="stylesheet" href="/assets/login.css">
+</head>
+<body>
+<div id="bg-wall"></div>
+<div class="bg-toggle" id="bgToggle" data-action="toggleBackground" data-args="[]">
+    <span>切换背景</span>
+    <div class="mini-switch active" id="bgSwitch"></div>
+</div>
+<div class="main-content">
+<div style="display:flex;align-items:center;justify-content:center;min-height:100vh;padding:20px;">
+<div class="login-card">
+<h1>欢迎回来</h1>
+<p class="sub">请输入密码继续</p>
+<form method="post" action="/mm-login" class="login-form"><input type="hidden" name="csrf_token" value="__CSRF_TOKEN__">
+<div class="form-group">
+<input name="password" type="password" placeholder="请输入密码" autocomplete="current-password" autofocus required>
+</div>
+<button type="submit">进入</button>
+</form>
+__LOGIN_ERROR_BLOCK__
+</div>
+</div>
+</div>
+
+    <script src="/assets/login.js" defer></script>
+</body>
+</html>

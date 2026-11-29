@@ -1,0 +1,8 @@
+target/
+.env
+*.log
+dist/
+release/
+*.tar.gz
+*.sha256
+.DS_Store

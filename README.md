@@ -1,0 +1,153 @@
+# CF-vps订阅
+
+由 Cloudflare Worker 单文件脚本重构而来的 Rust 订阅生成服务，面向 VPS 常驻运行。保留优选域名、多 IP 源、VLESS/Trojan/VMess、WebSocket/XHTTP/gRPC、ECH、Base64/Clash/Surge/Quantumult X 输出和配置台，并加入缓存、限流、安全响应头与公网抓取校验。
+
+## 功能
+
+- 一个 Axum 服务同时提供配置台、订阅接口、健康检查和受保护的调试接口。
+- 远程 IP 源：GitHub 优选列表、VPS789 三网榜、VPS789 综合榜、BestProxy 反代池、Uouin 动态接口。
+- VPS789 使用单飞刷新与可配置的成功缓存；上游失败时回退内存旧数据。
+- 同一订阅 URL 生成确定性结果；多源并发抓取，但按固定来源顺序输出。
+- 管理页支持密码登录、HMAC 签名会话、CSRF、登录限流和安全 Cookie。
+- 自定义列表仅允许 HTTP(S) 公网地址，逐跳校验重定向，拒绝私网、链路本地和云元数据地址。
+- 响应体、来源条目和最终节点数量均可限制。
+
+## 快速部署
+
+### 二进制 + systemd
+
+下载与本机架构匹配的 Release 压缩包并校验 `SHA256SUMS`，然后：
+
+```bash
+tar -xzf cf-vps-sub-x86_64-unknown-linux-gnu.tar.gz
+cd cf-vps-sub-x86_64-unknown-linux-gnu
+sudo cp .env.example /etc/cf-vps-sub.env
+sudo chmod 600 /etc/cf-vps-sub.env
+sudo editor /etc/cf-vps-sub.env
+# 至少设置 CF_SUB_PASSWORD；建议同时设置 CF_SUB_SESSION_SECRET
+sudo sh deploy/install.sh ./cf-vps-sub
+sudo systemctl status cf-vps-sub
+```
+
+服务默认监听 `0.0.0.0:3000`。生产环境请放在 HTTPS 反向代理之后，并设置 `CF_SUB_COOKIE_SECURE=true`。
+
+Nginx 示例：
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+只有确认反向代理会覆盖 `X-Forwarded-For` 时，才设置 `CF_SUB_TRUST_PROXY=true`。
+
+### Docker Compose
+
+```bash
+cp .env.example .env
+# 编辑 .env，设置 CF_SUB_PASSWORD 和 CF_SUB_SESSION_SECRET
+docker compose up -d --build
+docker compose logs -f
+```
+
+Compose 默认只绑定到宿主机 `127.0.0.1`，便于配合反向代理。
+
+## 路由
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/` | 配置台；设置密码时先显示登录页 |
+| POST | `/mm-login` | 登录，必须同时提交有效 CSRF |
+| POST | `/mm-logout` | 退出登录，必须提交有效 CSRF |
+| GET | `/{id}/sub` | 生成订阅，`domain` 必填 |
+| GET | `/health` | 健康检查 |
+| GET | `/api/status` | 缓存和限制状态，需密码登录 |
+| GET | `/test-optimize-api?url=` | 抓取并解析自定义列表，需密码登录 |
+| GET | `/test-vps789` | 强制刷新 VPS789，需密码登录 |
+| GET | `/test-bestproxy` | 逐个探测 BestProxy 端点，需密码登录 |
+
+未设置 `CF_SUB_PASSWORD` 时，调试接口返回 404。订阅接口默认公开；设置 `CF_SUB_REQUIRE_AUTH_SUB=true` 后，订阅也要求登录。
+
+## 订阅参数
+
+基础格式：
+
+```text
+https://your-vps.example.com/{UUID}/sub?domain=your-worker.example.com
+```
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `domain` | 必填 | 节点 TLS SNI、WS Host、XHTTP Host |
+| `epd` | `yes` | 优选域名节点；仅显式 `no` 关闭 |
+| `domainSources` | `default,community,official` | 优选域名分组 |
+| `ipSources` | `vvhan,hostmonit,dynamic` | `default,vvhan,hostmonit,bestproxy,dynamic` |
+| `native` | `yes` | 当前服务域名节点；仅显式 `no` 关闭 |
+| `ev` / `et` / `mess` | `yes` / `no` / `no` | VLESS / Trojan / VMess；全关时回退 VLESS |
+| `tlsMode` | `std` | `std` 单端口、`all` 全端口、`sel` 按加密方式选择 |
+| `tlsEnc` | `yes` | `std/sel` 下仅加密端口还是仅明文端口 |
+| `ex` / `eg` | `no` / `no` | XHTTP / gRPC；gRPC 优先，都不开则 WebSocket |
+| `path` | `/` | WS/XHTTP 路径 |
+| `grpcServiceName` | `grpc-service` | gRPC 服务名 |
+| `grpcMode` | `gun` | `gun` 或 `multi` |
+| `grpcPortMode` | `443` | `443`、`80` 或 `both` |
+| `ech` | `no` | 开启 ECH；未指定 `tlsMode` 时自动使用 443 |
+| `customECHDomain` | `cloudflare-ech.com` | ECH 域名 |
+| `customDNS` | `https://dns.joeyblog.eu.org/joeyblog` | ECH DoH 地址 |
+| `ipv4` / `ipv6` | `yes` | 动态源 IP 版本过滤 |
+| `ispMobile` / `ispUnicom` / `ispTelecom` | `yes` | 动态源运营商过滤 |
+| `target` | `base64` | `base64`、`clash`、`surge`、`quantumult` |
+| `piu` | 内置 GitHub 列表 | 旧版自定义列表地址或文本 |
+| `epi` / `egi` / `dkby` / `grpcTls` | 兼容参数 | 仅在旧版分支或对应新参数缺席时生效 |
+
+旧版订阅可显式使用 `ipSources=` 空值进入 `epi/egi/piu` 分支；服务端可用 `CF_SUB_ALLOW_LEGACY_SOURCES=false` 关闭。
+
+输出示例：
+
+```bash
+curl 'https://your-vps.example.com/11111111-2222-3333-4444-555555555555/sub?domain=worker.example.com&target=clash'
+```
+
+## 配置
+
+完整配置见 [.env.example](.env.example)。常用项：
+
+- `CF_SUB_PASSWORD`：管理页密码；留空表示开放管理页。
+- `CF_SUB_SESSION_SECRET`：会话签名密钥；留空则每次启动随机生成。
+- `CF_SUB_SESSION_TTL_HOURS`：登录有效期，默认 12 小时。
+- `CF_SUB_COOKIE_SECURE`：HTTPS 部署时设为 `true`。
+- `CF_SUB_REQUIRE_AUTH_SUB`：是否要求订阅也登录。
+- `CF_SUB_MAX_NODES`：最终节点上限，默认 5000。
+- `CF_SUB_MAX_SOURCE_ENTRIES`：所有 IP 源合计条目上限，默认 5000。
+- `CF_SUB_UPSTREAM_TIMEOUT_SECS`：单次上游请求超时，默认 6 秒。
+- `CF_SUB_VPS789_CACHE_TTL_SECS`：VPS789 成功缓存时间，默认 600 秒。
+- `CF_SUB_DYNAMIC_API/TOKEN/SECRET`：覆盖动态优选上游参数。
+
+## 从源码构建
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --all-targets --locked
+cargo build --release --locked --bin cf-vps-sub
+```
+
+GitHub Actions 在 Ubuntu 上执行格式、Clippy、测试和 Release 构建。推送 `v*` 标签时生成 `x86_64-unknown-linux-gnu` 与 `aarch64-unknown-linux-gnu` 压缩包及 SHA256 校验文件。
+
+## 与原 Worker 的差异
+
+- 移除 Cloudflare Cache API，改为进程内缓存；重启后旧缓存会丢失。
+- 修复原脚本 CSRF 校验未等待、调试接口无鉴权、任意 URL 抓取和前端正则语法问题。
+- 自定义 URL 抓取加入 DNS/IP 校验、重定向校验、超时和响应体上限。
+- 多源结果按固定顺序输出，避免并发完成顺序改变订阅字节。
+- 来源条目和节点数量默认截断到 5000，可在配置中调整。
+- Clash 输出区分 WS/XHTTP/gRPC，VMess 使用独立客户端字段；XHTTP 需要支持该传输的 Clash Meta 版本。Surge 对 XHTTP/gRPC 的支持取决于客户端版本。
+- 管理页、二维码库和装饰脚本均本地提供，不依赖第三方 CDN。
+
+## 安全说明
+
+订阅链接默认包含你填写的 UUID/密码和节点配置。不要把完整订阅 URL 粘贴到不可信平台。调试接口仅在配置密码并登录后开放；建议始终使用 HTTPS，并为反代单独设置请求体大小和访问控制。

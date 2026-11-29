@@ -1,0 +1,202 @@
+use anyhow::{Context, Result, bail};
+use clap::Parser;
+use sha2::{Digest, Sha256};
+use std::{net::IpAddr, path::PathBuf, time::Duration};
+
+const DEFAULT_DYNAMIC_API: &str = "https://api.uouin.com/index.php/index/Cloudflare";
+const DEFAULT_DYNAMIC_TOKEN: &str = "DdlTxtN0sUOu";
+const DEFAULT_DYNAMIC_SECRET: &str = "70cloudflareapikey";
+
+#[derive(Debug, Parser)]
+#[command(name = "cf-vps-sub", version, about = "Cloudflare 优选订阅生成器")]
+pub struct Cli {
+    #[arg(long, env = "CF_SUB_HOST", default_value = "0.0.0.0")]
+    pub host: IpAddr,
+    #[arg(long, env = "CF_SUB_PORT", default_value_t = 3000)]
+    pub port: u16,
+    #[arg(long, env = "CF_SUB_CONFIG")]
+    pub config: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub host: IpAddr,
+    pub port: u16,
+    pub password_digest: Option<[u8; 32]>,
+    pub session_secret: [u8; 32],
+    pub session_ttl: Duration,
+    pub cookie_secure: bool,
+    pub require_auth_sub: bool,
+    pub trust_proxy: bool,
+    pub allow_legacy_sources: bool,
+    pub converter_url: String,
+    pub vless_version: String,
+    pub upstream_timeout: Duration,
+    pub max_response_bytes: usize,
+    pub max_source_entries: usize,
+    pub max_nodes: usize,
+    pub vps789_cache_ttl: Duration,
+    pub login_delay_after: u32,
+    pub max_login_attempts: u32,
+    pub login_lockout: Duration,
+    pub dynamic_api: String,
+    pub dynamic_token: String,
+    pub dynamic_secret: String,
+}
+
+impl Config {
+    pub fn load(cli: Cli) -> Result<Self> {
+        let env_path = cli.config.clone();
+        if let Some(path) = env_path {
+            dotenvy::from_path(&path)
+                .with_context(|| format!("无法读取配置文件 {}", path.display()))?;
+        }
+
+        let host = env_value("CF_SUB_HOST")?
+            .map(|value| value.parse())
+            .transpose()
+            .context("CF_SUB_HOST 必须是 IP 地址")?
+            .unwrap_or(cli.host);
+        let port = env_value("CF_SUB_PORT")?
+            .map(|value| value.parse())
+            .transpose()
+            .context("CF_SUB_PORT 必须是 1-65535 的端口")?
+            .unwrap_or(cli.port);
+        if port == 0 {
+            bail!("CF_SUB_PORT 不能为 0");
+        }
+
+        let password = env_value("CF_SUB_PASSWORD")?.filter(|value| !value.is_empty());
+        let password_digest = password.map(|value| Sha256::digest(value.as_bytes()).into());
+        let session_secret = match env_value("CF_SUB_SESSION_SECRET")? {
+            Some(value) if !value.is_empty() => {
+                if value.len() < 32 {
+                    bail!("CF_SUB_SESSION_SECRET 至少需要 32 个字符");
+                }
+                Sha256::digest(value.as_bytes()).into()
+            }
+            _ => rand::random(),
+        };
+
+        let converter_url = env_value("CF_SUB_CONVERTER_URL")?
+            .unwrap_or_else(|| "https://url.v1.mk/sub".to_string());
+        validate_http_url(&converter_url, "CF_SUB_CONVERTER_URL")?;
+        let dynamic_api =
+            env_value("CF_SUB_DYNAMIC_API")?.unwrap_or_else(|| DEFAULT_DYNAMIC_API.to_string());
+        validate_http_url(&dynamic_api, "CF_SUB_DYNAMIC_API")?;
+
+        let max_source_entries = env_parse("CF_SUB_MAX_SOURCE_ENTRIES", 5_000)?;
+        let max_nodes = env_parse("CF_SUB_MAX_NODES", 5_000)?;
+        if max_source_entries == 0 || max_nodes == 0 {
+            bail!("CF_SUB_MAX_SOURCE_ENTRIES 和 CF_SUB_MAX_NODES 必须大于 0");
+        }
+        let session_ttl_hours = env_parse("CF_SUB_SESSION_TTL_HOURS", 12)?;
+        if session_ttl_hours == 0 || session_ttl_hours > 8_760 {
+            bail!("CF_SUB_SESSION_TTL_HOURS 必须在 1-8760 之间");
+        }
+        let upstream_timeout_secs = env_parse("CF_SUB_UPSTREAM_TIMEOUT_SECS", 6)?;
+        if upstream_timeout_secs == 0 {
+            bail!("CF_SUB_UPSTREAM_TIMEOUT_SECS 必须大于 0");
+        }
+        let max_response_mb = env_parse("CF_SUB_MAX_RESPONSE_MB", 4)?;
+        let max_response_bytes = max_response_mb
+            .checked_mul(1024 * 1024)
+            .filter(|value| *value > 0)
+            .context("CF_SUB_MAX_RESPONSE_MB 无效")?;
+        let login_delay_after = env_parse("CF_SUB_LOGIN_DELAY_AFTER", 3)?;
+        let max_login_attempts = env_parse("CF_SUB_MAX_LOGIN_ATTEMPTS", 5)?;
+        if max_login_attempts == 0 {
+            bail!("CF_SUB_MAX_LOGIN_ATTEMPTS 必须大于 0");
+        }
+        let vless_version =
+            env_value("CF_SUB_VLESS_VERSION")?.unwrap_or_else(|| "20240405".to_string());
+        if vless_version.len() > 64 || vless_version.chars().any(char::is_control) {
+            bail!("CF_SUB_VLESS_VERSION 无效");
+        }
+
+        Ok(Self {
+            host,
+            port,
+            password_digest,
+            session_secret,
+            session_ttl: Duration::from_secs(session_ttl_hours * 3600),
+            cookie_secure: env_bool("CF_SUB_COOKIE_SECURE", false)?,
+            require_auth_sub: env_bool("CF_SUB_REQUIRE_AUTH_SUB", false)?,
+            trust_proxy: env_bool("CF_SUB_TRUST_PROXY", false)?,
+            allow_legacy_sources: env_bool("CF_SUB_ALLOW_LEGACY_SOURCES", true)?,
+            converter_url,
+            vless_version,
+            upstream_timeout: Duration::from_secs(upstream_timeout_secs),
+            max_response_bytes,
+            max_source_entries,
+            max_nodes,
+            vps789_cache_ttl: Duration::from_secs(env_parse("CF_SUB_VPS789_CACHE_TTL_SECS", 600)?),
+            login_delay_after,
+            max_login_attempts,
+            login_lockout: Duration::from_secs(env_parse("CF_SUB_LOGIN_LOCKOUT_SECS", 300)?),
+            dynamic_api,
+            dynamic_token: env_value("CF_SUB_DYNAMIC_TOKEN")?
+                .unwrap_or_else(|| DEFAULT_DYNAMIC_TOKEN.to_string()),
+            dynamic_secret: env_value("CF_SUB_DYNAMIC_SECRET")?
+                .unwrap_or_else(|| DEFAULT_DYNAMIC_SECRET.to_string()),
+        })
+    }
+
+    pub fn password_enabled(&self) -> bool {
+        self.password_digest.is_some()
+    }
+}
+
+fn env_value(name: &str) -> Result<Option<String>> {
+    Ok(std::env::var(name).ok().filter(|value| !value.is_empty()))
+}
+
+fn env_parse<T>(name: &str, default: T) -> Result<T>
+where
+    T: std::str::FromStr,
+    T::Err: std::fmt::Display,
+{
+    match env_value(name)? {
+        Some(value) => value
+            .parse()
+            .map_err(|error| anyhow::anyhow!("{name} 无效: {error}")),
+        None => Ok(default),
+    }
+}
+
+fn env_bool(name: &str, default: bool) -> Result<bool> {
+    match env_value(name)? {
+        None => Ok(default),
+        Some(value) => match value.to_ascii_lowercase().as_str() {
+            "true" | "1" | "yes" | "on" => Ok(true),
+            "false" | "0" | "no" | "off" => Ok(false),
+            _ => bail!("{name} 必须是 true/false、yes/no、1/0 或 on/off"),
+        },
+    }
+}
+
+fn validate_http_url(value: &str, name: &str) -> Result<()> {
+    if value.len() > 2048 {
+        bail!("{name} 过长");
+    }
+    let url = url::Url::parse(value).with_context(|| format!("{name} 不是合法 URL"))?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+    {
+        bail!("{name} 必须是不含用户名密码的 HTTP(S) URL");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_zero_port_and_empty_limits() {
+        assert!(validate_http_url("file:///etc/passwd", "TEST").is_err());
+        assert!(validate_http_url("https://user:pass@example.com/list", "TEST").is_err());
+        assert!(validate_http_url("https://example.com/list", "TEST").is_ok());
+    }
+}

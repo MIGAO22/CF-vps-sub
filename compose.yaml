@@ -1,0 +1,20 @@
+services:
+  cf-vps-sub:
+    build: .
+    container_name: cf-vps-sub
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "127.0.0.1:${CF_SUB_PORT:-3000}:3000"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/health"]
+      interval: 30s
+      timeout: 3s
+      retries: 3

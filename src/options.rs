@@ -1,0 +1,436 @@
+use crate::{
+    config::Config,
+    error::{AppError, AppResult},
+};
+use std::collections::HashMap;
+
+pub const DEFAULT_IP_URL: &str =
+    "https://raw.githubusercontent.com/qwer-search/bestip/refs/heads/main/kejilandbestip.txt";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Protocol {
+    Vless,
+    Trojan,
+    Vmess,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Transport {
+    Ws,
+    Xhttp,
+    Grpc,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    Base64,
+    Clash,
+    Surge,
+    Quantumult,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PortMode {
+    Std,
+    All,
+    Sel,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IpSource {
+    Default,
+    Vvhan,
+    Hostmonit,
+    Bestproxy,
+    Dynamic,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DomainSource {
+    Default,
+    Community,
+    Official,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct IspFilters {
+    pub ipv4: bool,
+    pub ipv6: bool,
+    pub mobile: bool,
+    pub unicom: bool,
+    pub telecom: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct LegacyOptions {
+    pub epi: bool,
+    pub egi: bool,
+    pub piu: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct Options {
+    pub user: String,
+    pub worker_domain: String,
+    pub node_domain: String,
+    pub target: Target,
+    pub path: String,
+    pub native: bool,
+    pub preferred_domains: bool,
+    pub domain_sources: Vec<DomainSource>,
+    pub protocols: Vec<Protocol>,
+    pub filters: IspFilters,
+    pub ip_sources: Vec<IpSource>,
+    pub use_legacy_sources: bool,
+    pub legacy: LegacyOptions,
+    pub port_mode: PortMode,
+    pub port_encrypted_only: bool,
+    pub vless_version: String,
+    pub transport: Transport,
+    pub grpc_service_name: String,
+    pub grpc_mode: String,
+    pub grpc_port_mode: String,
+    pub ech: Option<String>,
+}
+
+impl Options {
+    pub fn parse(
+        query: &str,
+        worker_domain: String,
+        user: String,
+        config: &Config,
+    ) -> AppResult<Self> {
+        if query.len() > 32_768 {
+            return Err(AppError::bad_request("查询参数过长"));
+        }
+        validate_user(&user)?;
+        let worker_domain = validate_domain(&worker_domain, "订阅域名")?;
+        let url = url::Url::parse(&format!("http://subscription.invalid/?{query}"))
+            .map_err(|_| AppError::bad_request("查询参数无效"))?;
+        let mut params = HashMap::new();
+        for (key, value) in url.query_pairs() {
+            params.entry(key.into_owned()).or_insert(value.into_owned());
+        }
+        let get = |name: &str| params.get(name).map(String::as_str);
+        let yes_or = |name: &str, fallback: bool| {
+            let value = get(name);
+            value == Some("yes") || (value.is_none() && fallback)
+        };
+        let on_unless_no = |name: &str| get(name) != Some("no");
+
+        let node_domain = match get("domain") {
+            Some(value) => validate_domain(value, "domain")?,
+            None => return Err(AppError::bad_request("缺少必填参数 domain")),
+        };
+        let path = get("path").unwrap_or("/").to_string();
+        if path.is_empty() || path.len() > 2048 || path.chars().any(char::is_control) {
+            return Err(AppError::bad_request("path 无效"));
+        }
+
+        let (ip_sources, use_legacy_sources) = match get("ipSources") {
+            None => (
+                vec![IpSource::Vvhan, IpSource::Hostmonit, IpSource::Dynamic],
+                false,
+            ),
+            Some("") => (Vec::new(), true),
+            Some(value) => {
+                let sources = value
+                    .split(',')
+                    .filter_map(|source| match source.trim() {
+                        "default" => Some(IpSource::Default),
+                        "vvhan" => Some(IpSource::Vvhan),
+                        "hostmonit" => Some(IpSource::Hostmonit),
+                        "bestproxy" => Some(IpSource::Bestproxy),
+                        "dynamic" => Some(IpSource::Dynamic),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                let legacy =
+                    sources.is_empty() && value.split(',').all(|item| item.trim().is_empty());
+                (sources, legacy)
+            }
+        };
+        if use_legacy_sources && !config.allow_legacy_sources {
+            return Err(AppError::bad_request("服务端已关闭旧版 IP 来源"));
+        }
+
+        let domain_sources = get("domainSources")
+            .unwrap_or("default,community,official")
+            .split(',')
+            .filter_map(|source| match source.trim() {
+                "default" => Some(DomainSource::Default),
+                "community" => Some(DomainSource::Community),
+                "official" => Some(DomainSource::Official),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let domain_sources = if domain_sources.is_empty() {
+            vec![DomainSource::Default]
+        } else {
+            domain_sources
+        };
+
+        let tls_mode_param = get("tlsMode");
+        let mut port_mode = match tls_mode_param.unwrap_or("std") {
+            "all" => PortMode::All,
+            "sel" => PortMode::Sel,
+            "std" => PortMode::Std,
+            _ => PortMode::Unknown,
+        };
+        let mut port_encrypted_only = get("tlsEnc").map(|value| value == "yes").unwrap_or(true);
+        let ech_enabled = yes_or("ech", false);
+        if ech_enabled && tls_mode_param.is_none() {
+            port_mode = PortMode::Std;
+            port_encrypted_only = true;
+        }
+        if tls_mode_param.is_none() {
+            match get("dkby") {
+                Some("yes") => {
+                    port_mode = PortMode::Std;
+                    port_encrypted_only = true;
+                }
+                Some("no") => {
+                    port_mode = PortMode::Std;
+                    port_encrypted_only = false;
+                }
+                _ => {}
+            }
+        }
+
+        let grpc_port_mode = match get("grpcPortMode") {
+            Some("80") => "80",
+            Some("both") => "both",
+            _ if get("grpcTls") == Some("no") => "80",
+            _ => "443",
+        }
+        .to_string();
+        let grpc_service_name = get("grpcServiceName").unwrap_or("grpc-service").to_string();
+        if grpc_service_name.is_empty()
+            || grpc_service_name.len() > 256
+            || grpc_service_name.chars().any(char::is_control)
+        {
+            return Err(AppError::bad_request("grpcServiceName 无效"));
+        }
+        let grpc_mode = if get("grpcMode") == Some("multi") {
+            "multi"
+        } else {
+            "gun"
+        }
+        .to_string();
+
+        let vless = yes_or("ev", true);
+        let trojan = get("et") == Some("yes");
+        let vmess = get("mess") == Some("yes");
+        let mut protocols = Vec::new();
+        if vless || !(trojan || vmess) {
+            protocols.push(Protocol::Vless);
+        }
+        if trojan {
+            protocols.push(Protocol::Trojan);
+        }
+        if vmess {
+            protocols.push(Protocol::Vmess);
+        }
+
+        let target = match get("target")
+            .unwrap_or("base64")
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "clash" | "clashr" => Target::Clash,
+            "surge" | "surge2" | "surge3" | "surge4" => Target::Surge,
+            "quantumult" | "quanx" => Target::Quantumult,
+            _ => Target::Base64,
+        };
+        let ech = if ech_enabled {
+            let ech_domain = get("customECHDomain").unwrap_or("cloudflare-ech.com");
+            let dns = get("customDNS").unwrap_or("https://dns.joeyblog.eu.org/joeyblog");
+            if ech_domain.is_empty()
+                || ech_domain.len() > 253
+                || ech_domain.chars().any(char::is_control)
+                || dns.len() > 2048
+                || !matches!(
+                    url::Url::parse(dns).map(|url| url.scheme()),
+                    Ok("http" | "https")
+                )
+            {
+                return Err(AppError::bad_request("ECH 参数无效"));
+            }
+            Some(format!("{ech_domain}+{dns}"))
+        } else {
+            None
+        };
+        let piu = get("piu").unwrap_or(DEFAULT_IP_URL).to_string();
+        if piu.len() > 65_536
+            || piu
+                .chars()
+                .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
+        {
+            return Err(AppError::bad_request("piu 无效"));
+        }
+
+        Ok(Self {
+            user,
+            worker_domain,
+            node_domain,
+            target,
+            path,
+            native: on_unless_no("native"),
+            preferred_domains: on_unless_no("epd"),
+            domain_sources,
+            protocols,
+            filters: IspFilters {
+                ipv4: on_unless_no("ipv4"),
+                ipv6: on_unless_no("ipv6"),
+                mobile: on_unless_no("ispMobile"),
+                unicom: on_unless_no("ispUnicom"),
+                telecom: on_unless_no("ispTelecom"),
+            },
+            ip_sources,
+            use_legacy_sources,
+            legacy: LegacyOptions {
+                epi: use_legacy_sources && on_unless_no("epi"),
+                egi: use_legacy_sources && on_unless_no("egi"),
+                piu,
+            },
+            port_mode,
+            port_encrypted_only,
+            vless_version: config.vless_version.clone(),
+            transport: if yes_or("eg", false) {
+                Transport::Grpc
+            } else if yes_or("ex", false) {
+                Transport::Xhttp
+            } else {
+                Transport::Ws
+            },
+            grpc_service_name,
+            grpc_mode,
+            grpc_port_mode,
+            ech,
+        })
+    }
+}
+
+fn validate_user(user: &str) -> AppResult<()> {
+    if user.is_empty()
+        || user.len() > 128
+        || !user
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+    {
+        return Err(AppError::bad_request(
+            "订阅 ID 只能包含字母、数字、点、横线和下划线，且不超过 128 字节",
+        ));
+    }
+    Ok(())
+}
+
+pub fn validate_domain(value: &str, name: &str) -> AppResult<String> {
+    let value = value.trim();
+    if value.is_empty()
+        || value.len() > 253
+        || value.chars().any(char::is_control)
+        || url::Host::parse(value).is_err()
+    {
+        return Err(AppError::bad_request(format!("{name} 无效")));
+    }
+    Ok(value.to_ascii_lowercase())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config() -> Config {
+        Config {
+            host: "127.0.0.1".parse().unwrap(),
+            port: 3000,
+            password_digest: None,
+            session_secret: [0; 32],
+            session_ttl: Default::default(),
+            cookie_secure: false,
+            require_auth_sub: false,
+            trust_proxy: false,
+            allow_legacy_sources: true,
+            converter_url: "https://example.com".into(),
+            vless_version: "20240405".into(),
+            upstream_timeout: Default::default(),
+            max_response_bytes: 1024,
+            max_source_entries: 100,
+            max_nodes: 100,
+            vps789_cache_ttl: Default::default(),
+            login_delay_after: 3,
+            max_login_attempts: 5,
+            login_lockout: Default::default(),
+            dynamic_api: "https://example.com".into(),
+            dynamic_token: String::new(),
+            dynamic_secret: String::new(),
+        }
+    }
+
+    #[test]
+    fn parses_defaults() {
+        let options = Options::parse(
+            "domain=example.com",
+            "vps.example.com".into(),
+            "id".into(),
+            &config(),
+        )
+        .unwrap();
+        assert!(options.native);
+        assert!(options.preferred_domains);
+        assert_eq!(
+            options.ip_sources,
+            vec![IpSource::Vvhan, IpSource::Hostmonit, IpSource::Dynamic]
+        );
+        assert_eq!(options.transport, Transport::Ws);
+        assert_eq!(options.target, Target::Base64);
+    }
+
+    #[test]
+    fn empty_ip_sources_selects_legacy_branch() {
+        let options = Options::parse(
+            "domain=example.com&ipSources=&egi=yes",
+            "host".into(),
+            "id".into(),
+            &config(),
+        )
+        .unwrap();
+        assert!(options.use_legacy_sources);
+        assert!(options.legacy.egi);
+        assert!(options.legacy.epi);
+    }
+
+    #[test]
+    fn protocol_and_port_fallbacks_match_subscription_semantics() {
+        let options = Options::parse(
+            "domain=example.com&ev=no&et=no&mess=no&tlsMode=all&eg=yes&grpcPortMode=both",
+            "host".into(),
+            "id".into(),
+            &config(),
+        )
+        .unwrap();
+        assert_eq!(options.protocols, vec![Protocol::Vless]);
+        assert_eq!(options.port_mode, PortMode::All);
+        assert_eq!(options.transport, Transport::Grpc);
+        assert_eq!(options.grpc_port_mode, "both");
+    }
+
+    #[test]
+    fn rejects_missing_or_invalid_boundaries() {
+        assert!(Options::parse("", "host".into(), "id".into(), &config()).is_err());
+        assert!(
+            Options::parse("domain=http://evil", "host".into(), "id".into(), &config()).is_err()
+        );
+        assert!(
+            Options::parse(
+                "domain=example.com",
+                "host".into(),
+                "bad/id".into(),
+                &config()
+            )
+            .is_err()
+        );
+    }
+}

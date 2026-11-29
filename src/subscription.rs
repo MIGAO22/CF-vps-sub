@@ -1,0 +1,948 @@
+use crate::{
+    error::AppResult,
+    options::{DomainSource, Options, PortMode, Protocol, Target, Transport},
+    sources::{LoadedSources, SourceEntry},
+};
+use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
+use serde::Serialize;
+use serde_yaml::{Mapping, Value as YamlValue};
+use std::collections::HashSet;
+
+const TLS_PORTS: [u16; 6] = [443, 2053, 2083, 2087, 2096, 8443];
+const NON_TLS_PORTS: [u16; 7] = [80, 8080, 8880, 2052, 2082, 2086, 2095];
+const ECH_ALPN: &str = "h3,h2,http/1.1";
+
+const DEFAULT_DOMAINS: [&str; 7] = [
+    "cloudflare.182682.xyz",
+    "cf.0sm.com",
+    "cf.090227.xyz",
+    "cfip.1323123.xyz",
+    "cloudflare-ip.mofashi.ltd",
+    "cf.877771.xyz",
+    "xn--b6gac.eu.org",
+];
+const COMMUNITY_DOMAINS: [&str; 10] = [
+    "cloudflare.182682.xyz",
+    "cf.090227.xyz",
+    "bestcf.030101.xyz",
+    "cf.877774.xyz",
+    "cf.877771.xyz",
+    "cf.0sm.com",
+    "cfip.1323123.xyz",
+    "cloudflare-ip.mofashi.ltd",
+    "xn--b6gac.eu.org",
+    "www.baipiao.eu.org",
+];
+const OFFICIAL_DOMAINS: [&str; 10] = [
+    "icook.hk",
+    "icook.tw",
+    "time.is",
+    "japan.com",
+    "malaysia.com",
+    "singapore.com",
+    "skk.moe",
+    "ip.sb",
+    "www.visa.com",
+    "www.digitalocean.com",
+];
+
+#[derive(Debug, Clone)]
+pub struct Node {
+    pub protocol: Protocol,
+    pub name: String,
+    pub address: String,
+    pub port: u16,
+    pub user: String,
+    pub transport: Transport,
+    pub tls: bool,
+    pub domain: String,
+    pub path: String,
+    pub grpc_service_name: String,
+    pub grpc_mode: String,
+    pub ech: Option<String>,
+    pub vless_version: String,
+}
+
+#[derive(Debug)]
+pub struct Generated {
+    pub nodes: Vec<Node>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PortConfig {
+    https: &'static [u16],
+    http: &'static [u16],
+}
+
+pub fn generate(options: &Options, sources: &LoadedSources, max_nodes: usize) -> Generated {
+    let mut nodes = Vec::new();
+    let mut truncated = sources.truncated;
+    if options.native {
+        let entry = SourceEntry {
+            ip: options.worker_domain.clone(),
+            port: None,
+            name: None,
+            isp: Some("原生地址".to_string()),
+            colo: None,
+        };
+        append_common(&mut nodes, &mut truncated, max_nodes, &[entry], options);
+    }
+    if options.preferred_domains {
+        let entries = preferred_domains(&options.domain_sources)
+            .into_iter()
+            .map(|domain| SourceEntry {
+                ip: domain.to_string(),
+                port: None,
+                name: None,
+                isp: Some(domain.to_string()),
+                colo: None,
+            })
+            .collect::<Vec<_>>();
+        append_common(&mut nodes, &mut truncated, max_nodes, &entries, options);
+    }
+    for batch in &sources.batches {
+        if batch.legacy {
+            if options.protocols.contains(&Protocol::Vless) {
+                let legacy = generate_legacy(&batch.entries, options);
+                append_capped(&mut nodes, &mut truncated, max_nodes, legacy);
+            }
+        } else {
+            append_common(
+                &mut nodes,
+                &mut truncated,
+                max_nodes,
+                &batch.entries,
+                options,
+            );
+        }
+    }
+    if nodes.is_empty() {
+        nodes.push(Node {
+            protocol: Protocol::Vless,
+            name: "所有节点获取失败".to_string(),
+            address: "127.0.0.1".to_string(),
+            port: 80,
+            user: "00000000-0000-0000-0000-000000000000".to_string(),
+            transport: Transport::Ws,
+            tls: false,
+            domain: "error.com".to_string(),
+            path: "/".to_string(),
+            grpc_service_name: options.grpc_service_name.clone(),
+            grpc_mode: options.grpc_mode.clone(),
+            ech: None,
+            vless_version: options.vless_version.clone(),
+        });
+    }
+    Generated { nodes, truncated }
+}
+
+fn append_common(
+    output: &mut Vec<Node>,
+    truncated: &mut bool,
+    max_nodes: usize,
+    entries: &[SourceEntry],
+    options: &Options,
+) {
+    for protocol in &options.protocols {
+        let nodes = entries
+            .iter()
+            .flat_map(|entry| generate_common_entry(*protocol, entry, options))
+            .collect::<Vec<_>>();
+        append_capped(output, truncated, max_nodes, nodes);
+    }
+}
+
+fn append_capped(output: &mut Vec<Node>, truncated: &mut bool, max_nodes: usize, nodes: Vec<Node>) {
+    let remaining = max_nodes.saturating_sub(output.len());
+    if nodes.len() > remaining {
+        *truncated = true;
+    }
+    output.extend(nodes.into_iter().take(remaining));
+}
+
+fn generate_common_entry(protocol: Protocol, entry: &SourceEntry, options: &Options) -> Vec<Node> {
+    let base_name = node_base_name(entry);
+    let ports = if options.transport == Transport::Grpc {
+        grpc_ports(&options.grpc_port_mode)
+            .into_iter()
+            .map(|port| (port, port == 443))
+            .collect::<Vec<_>>()
+    } else {
+        let config = port_config(options.port_mode, options.port_encrypted_only);
+        plan_ports(entry.port, config, protocol != Protocol::Vless)
+    };
+    ports
+        .into_iter()
+        .map(|(port, tls)| {
+            let tag = match protocol {
+                Protocol::Vless => "",
+                Protocol::Trojan => "Trojan-",
+                Protocol::Vmess => "VMess-",
+            };
+            Node {
+                protocol,
+                name: node_remark(&base_name, port, tls, options.transport, tag),
+                address: entry.ip.clone(),
+                port,
+                user: options.user.clone(),
+                transport: options.transport,
+                tls,
+                domain: options.node_domain.clone(),
+                path: options.path.clone(),
+                grpc_service_name: options.grpc_service_name.clone(),
+                grpc_mode: options.grpc_mode.clone(),
+                ech: options.ech.clone(),
+                vless_version: options.vless_version.clone(),
+            }
+        })
+        .collect()
+}
+
+fn generate_legacy(entries: &[SourceEntry], options: &Options) -> Vec<Node> {
+    let config = port_config(options.port_mode, options.port_encrypted_only);
+    let mut nodes = Vec::new();
+    for entry in entries {
+        let port = entry.port.unwrap_or(443);
+        let base_name = entry
+            .name
+            .clone()
+            .unwrap_or_else(|| entry.ip.clone())
+            .chars()
+            .map(|ch| if ch.is_whitespace() { '_' } else { ch })
+            .collect::<String>();
+        if options.transport == Transport::Grpc {
+            if port == 443 {
+                nodes.push(legacy_node(
+                    &entry.ip,
+                    &base_name,
+                    port,
+                    true,
+                    Transport::Grpc,
+                    "",
+                    options,
+                ));
+            }
+            continue;
+        }
+        let tls = if TLS_PORTS.contains(&port) {
+            if !config.https.is_empty() && !config.https.contains(&port) {
+                continue;
+            }
+            true
+        } else if NON_TLS_PORTS.contains(&port) {
+            if !config.http.is_empty() && !config.http.contains(&port) {
+                continue;
+            }
+            false
+        } else {
+            if !config.https.is_empty() && !config.https.contains(&443) {
+                continue;
+            }
+            true
+        };
+        nodes.push(legacy_node(
+            &entry.ip,
+            &base_name,
+            port,
+            tls,
+            options.transport,
+            "",
+            options,
+        ));
+    }
+    nodes
+}
+
+fn legacy_node(
+    address: &str,
+    base_name: &str,
+    port: u16,
+    tls: bool,
+    transport: Transport,
+    tag: &str,
+    options: &Options,
+) -> Node {
+    Node {
+        protocol: Protocol::Vless,
+        name: node_remark(base_name, port, tls, transport, tag),
+        address: address.to_string(),
+        port,
+        user: options.user.clone(),
+        transport,
+        tls,
+        domain: options.node_domain.clone(),
+        path: options.path.clone(),
+        grpc_service_name: options.grpc_service_name.clone(),
+        grpc_mode: options.grpc_mode.clone(),
+        ech: options.ech.clone(),
+        vless_version: options.vless_version.clone(),
+    }
+}
+
+fn preferred_domains(sources: &[DomainSource]) -> Vec<&'static str> {
+    let mut seen = HashSet::new();
+    let mut domains = Vec::new();
+    for source in sources {
+        let group = match source {
+            DomainSource::Default => &DEFAULT_DOMAINS[..],
+            DomainSource::Community => &COMMUNITY_DOMAINS[..],
+            DomainSource::Official => &OFFICIAL_DOMAINS[..],
+        };
+        for domain in group {
+            if seen.insert(*domain) {
+                domains.push(*domain);
+            }
+        }
+    }
+    domains
+}
+
+fn port_config(mode: PortMode, encrypted_only: bool) -> PortConfig {
+    match mode {
+        PortMode::Std if encrypted_only => PortConfig {
+            https: &TLS_PORTS[..1],
+            http: &[],
+        },
+        PortMode::Std => PortConfig {
+            https: &[],
+            http: &NON_TLS_PORTS[..1],
+        },
+        PortMode::All => PortConfig {
+            https: &TLS_PORTS,
+            http: &NON_TLS_PORTS,
+        },
+        PortMode::Sel if encrypted_only => PortConfig {
+            https: &TLS_PORTS,
+            http: &[],
+        },
+        PortMode::Sel => PortConfig {
+            https: &[],
+            http: &NON_TLS_PORTS,
+        },
+        PortMode::Unknown => PortConfig {
+            https: &TLS_PORTS[..1],
+            http: &NON_TLS_PORTS[..1],
+        },
+    }
+}
+
+fn plan_ports(port: Option<u16>, config: PortConfig, filter_non_tls: bool) -> Vec<(u16, bool)> {
+    if let Some(port) = port {
+        if NON_TLS_PORTS.contains(&port) {
+            if filter_non_tls && !config.http.is_empty() && !config.http.contains(&port) {
+                return Vec::new();
+            }
+            return vec![(port, false)];
+        }
+        return vec![(port, true)];
+    }
+    config
+        .https
+        .iter()
+        .map(|port| (*port, true))
+        .chain(config.http.iter().map(|port| (*port, false)))
+        .collect()
+}
+
+fn grpc_ports(mode: &str) -> Vec<u16> {
+    match mode {
+        "80" => vec![80],
+        "both" => vec![443, 80],
+        _ => vec![443],
+    }
+}
+
+fn node_base_name(entry: &SourceEntry) -> String {
+    let raw = entry
+        .isp
+        .clone()
+        .unwrap_or_else(|| entry.name.clone().unwrap_or_else(|| entry.ip.clone()));
+    let base = raw
+        .chars()
+        .map(|ch| if ch.is_whitespace() { '_' } else { ch })
+        .collect::<String>();
+    match entry
+        .colo
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(colo) => format!("{base}-{colo}"),
+        None => base,
+    }
+}
+
+fn node_remark(base: &str, port: u16, tls: bool, transport: Transport, tag: &str) -> String {
+    let transport = match transport {
+        Transport::Ws => "WS",
+        Transport::Xhttp => "XHTTP",
+        Transport::Grpc => "gRPC",
+    };
+    let suffix = if transport == "gRPC" {
+        ""
+    } else if tls {
+        "-TLS"
+    } else {
+        ""
+    };
+    format!("{base}-{port}-{tag}{transport}{suffix}")
+}
+
+impl Node {
+    pub fn uri(&self) -> String {
+        match self.protocol {
+            Protocol::Vless | Protocol::Trojan => {
+                let scheme = if self.protocol == Protocol::Vless {
+                    "vless"
+                } else {
+                    "trojan"
+                };
+                let mut params = Vec::new();
+                if self.protocol == Protocol::Vless {
+                    params.push(("encryption".to_string(), "none".to_string()));
+                }
+                params.push((
+                    "security".to_string(),
+                    if self.tls { "tls" } else { "none" }.to_string(),
+                ));
+                if self.transport == Transport::Grpc {
+                    params.extend([
+                        ("sni".to_string(), self.domain.clone()),
+                        ("fp".to_string(), "chrome".to_string()),
+                        ("type".to_string(), "grpc".to_string()),
+                        ("serviceName".to_string(), self.grpc_service_name.clone()),
+                        ("mode".to_string(), self.grpc_mode.clone()),
+                    ]);
+                } else {
+                    if self.tls {
+                        params.extend([
+                            ("sni".to_string(), self.domain.clone()),
+                            ("fp".to_string(), "chrome".to_string()),
+                        ]);
+                    }
+                    params.extend([
+                        (
+                            "type".to_string(),
+                            transport_name(self.transport).to_string(),
+                        ),
+                        ("host".to_string(), self.domain.clone()),
+                        ("path".to_string(), self.path.clone()),
+                    ]);
+                    if self.transport == Transport::Ws && self.protocol == Protocol::Vless {
+                        params.push(("ver".to_string(), self.vless_version.clone()));
+                    }
+                }
+                if let Some(ech) = &self.ech {
+                    if self.transport == Transport::Grpc || self.tls {
+                        params.extend([
+                            ("alpn".to_string(), ECH_ALPN.to_string()),
+                            ("ech".to_string(), ech.clone()),
+                        ]);
+                    }
+                }
+                let query = params
+                    .iter()
+                    .map(|(key, value)| format!("{}={}", form_encode(key), form_encode(value)))
+                    .collect::<Vec<_>>()
+                    .join("&");
+                format!(
+                    "{scheme}://{}@{}:{port}?{query}#{}",
+                    self.user,
+                    uri_address(&self.address),
+                    port = self.port,
+                    fragment_encode(&self.name)
+                )
+            }
+            Protocol::Vmess => {
+                let config = VmessConfig {
+                    v: "2",
+                    ps: &self.name,
+                    add: &self.address,
+                    port: self.port.to_string(),
+                    id: &self.user,
+                    aid: "0",
+                    scy: "auto",
+                    net: transport_name(self.transport),
+                    kind: "none",
+                    host: &self.domain,
+                    path: if self.transport == Transport::Grpc {
+                        &self.grpc_service_name
+                    } else {
+                        &self.path
+                    },
+                    tls: if self.tls { "tls" } else { "none" },
+                    sni: (self.transport == Transport::Grpc || self.tls)
+                        .then_some(self.domain.as_str()),
+                    fp: (self.transport == Transport::Grpc || self.tls).then_some("chrome"),
+                };
+                let json = serde_json::to_vec(&config).expect("VMess 配置可序列化");
+                format!("vmess://{}", BASE64.encode(json))
+            }
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct VmessConfig<'a> {
+    v: &'static str,
+    ps: &'a str,
+    add: &'a str,
+    port: String,
+    id: &'a str,
+    aid: &'static str,
+    scy: &'static str,
+    net: &'static str,
+    #[serde(rename = "type")]
+    kind: &'static str,
+    host: &'a str,
+    path: &'a str,
+    tls: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sni: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fp: Option<&'static str>,
+}
+
+pub fn render(nodes: &[Node], target: Target) -> AppResult<(String, &'static str)> {
+    match target {
+        Target::Base64 => Ok((
+            BASE64.encode(nodes.iter().map(Node::uri).collect::<Vec<_>>().join("\n")),
+            "text/plain; charset=utf-8",
+        )),
+        Target::Quantumult => Ok((
+            BASE64.encode(nodes.iter().map(Node::uri).collect::<Vec<_>>().join("\n")),
+            "text/plain; charset=utf-8",
+        )),
+        Target::Clash => Ok((render_clash(nodes)?, "text/yaml; charset=utf-8")),
+        Target::Surge => Ok((render_surge(nodes), "text/plain; charset=utf-8")),
+    }
+}
+
+fn render_clash(nodes: &[Node]) -> AppResult<String> {
+    let names = unique_names(nodes.iter().map(|node| node.name.as_str()).collect());
+    let mut proxies = Vec::new();
+    for (node, name) in nodes.iter().zip(&names) {
+        let mut proxy = Mapping::new();
+        insert(&mut proxy, "name", name);
+        insert(&mut proxy, "type", protocol_name(node.protocol));
+        insert(&mut proxy, "server", &node.address);
+        insert(&mut proxy, "port", node.port);
+        match node.protocol {
+            Protocol::Vless => {
+                insert(&mut proxy, "uuid", &node.user);
+            }
+            Protocol::Trojan => {
+                insert(&mut proxy, "password", &node.user);
+            }
+            Protocol::Vmess => {
+                insert(&mut proxy, "uuid", &node.user);
+                insert(&mut proxy, "alterId", 0);
+                insert(&mut proxy, "cipher", "auto");
+            }
+        }
+        insert(&mut proxy, "tls", node.tls);
+        if node.tls {
+            insert(&mut proxy, "servername", &node.domain);
+            insert(&mut proxy, "client-fingerprint", "chrome");
+        }
+        insert(&mut proxy, "network", transport_name(node.transport));
+        let mut opts = Mapping::new();
+        match node.transport {
+            Transport::Grpc => {
+                insert(&mut opts, "grpc-service-name", &node.grpc_service_name);
+            }
+            Transport::Ws => {
+                insert(&mut opts, "path", &node.path);
+                let mut headers = Mapping::new();
+                insert(&mut headers, "Host", &node.domain);
+                opts.insert(
+                    YamlValue::String("headers".into()),
+                    YamlValue::Mapping(headers),
+                );
+            }
+            Transport::Xhttp => {
+                insert(&mut opts, "path", &node.path);
+                insert(&mut opts, "host", &node.domain);
+                insert(&mut opts, "mode", "auto");
+            }
+        }
+        let opts_key = match node.transport {
+            Transport::Grpc => "grpc-opts",
+            Transport::Ws => "ws-opts",
+            Transport::Xhttp => "xhttp-opts",
+        };
+        proxy.insert(YamlValue::String(opts_key.into()), YamlValue::Mapping(opts));
+        if let Some(ech_domain) = node
+            .ech
+            .as_deref()
+            .and_then(|value| value.split_once('+'))
+            .map(|(domain, _)| domain)
+        {
+            if node.transport == Transport::Grpc || node.tls {
+                let mut ech = Mapping::new();
+                insert(&mut ech, "enable", true);
+                insert(&mut ech, "query-server-name", ech_domain);
+                proxy.insert(
+                    YamlValue::String("ech-opts".into()),
+                    YamlValue::Mapping(ech),
+                );
+            }
+        }
+        proxies.push(YamlValue::Mapping(proxy));
+    }
+
+    let mut config = Mapping::new();
+    insert(&mut config, "port", 7890);
+    insert(&mut config, "socks-port", 7891);
+    insert(&mut config, "allow-lan", false);
+    insert(&mut config, "mode", "rule");
+    insert(&mut config, "log-level", "info");
+    config.insert(
+        YamlValue::String("proxies".into()),
+        YamlValue::Sequence(proxies),
+    );
+    let mut group = Mapping::new();
+    insert(&mut group, "name", "PROXY");
+    insert(&mut group, "type", "select");
+    group.insert(
+        YamlValue::String("proxies".into()),
+        YamlValue::Sequence(names.into_iter().map(YamlValue::String).collect()),
+    );
+    config.insert(
+        YamlValue::String("proxy-groups".into()),
+        YamlValue::Sequence(vec![YamlValue::Mapping(group)]),
+    );
+    let rules = vec![
+        "DOMAIN-SUFFIX,local,DIRECT",
+        "IP-CIDR,127.0.0.0/8,DIRECT",
+        "GEOIP,CN,DIRECT",
+        "MATCH,PROXY",
+    ]
+    .into_iter()
+    .map(YamlValue::String)
+    .collect();
+    config.insert(
+        YamlValue::String("rules".into()),
+        YamlValue::Sequence(rules),
+    );
+    let mut yaml =
+        serde_yaml::to_string(&config).map_err(|error| crate::error::AppError::internal(error))?;
+    if yaml.starts_with("---\n") {
+        yaml = yaml.replacen("---\n", "", 1);
+    }
+    Ok(yaml)
+}
+
+fn render_surge(nodes: &[Node]) -> String {
+    let names = unique_names(nodes.iter().map(|node| node.name.as_str()).collect());
+    let mut output = String::from("[Proxy]\n");
+    for (node, name) in nodes.iter().zip(&names) {
+        let name = surge_value(name);
+        let server = surge_value(&node.address);
+        let domain = surge_value(&node.domain);
+        let auth = match node.protocol {
+            Protocol::Trojan => format!("password={}", surge_value(&node.user)),
+            Protocol::Vless | Protocol::Vmess => format!("username={}", surge_value(&node.user)),
+        };
+        let mut fields = vec![
+            protocol_name(node.protocol).to_string(),
+            server,
+            node.port.to_string(),
+            auth,
+            format!("tls={}", node.tls),
+        ];
+        match node.transport {
+            Transport::Grpc => {
+                fields.push("grpc=true".to_string());
+                fields.push(format!(
+                    "grpc-service-name={}",
+                    surge_value(&node.grpc_service_name)
+                ));
+            }
+            Transport::Ws | Transport::Xhttp => {
+                fields.push("ws=true".to_string());
+                fields.push(format!("ws-path={}", surge_value(&node.path)));
+                fields.push(format!("ws-headers=Host:{domain}"));
+            }
+        }
+        if node.tls {
+            fields.push(format!("sni={domain}"));
+        }
+        output.push_str(&format!("{name} = {}\n", fields.join(", ")));
+    }
+    output.push_str("\n[Proxy Group]\nPROXY = select, ");
+    output.push_str(
+        &names
+            .iter()
+            .map(|name| surge_value(name))
+            .collect::<Vec<_>>()
+            .join(", "),
+    );
+    output.push('\n');
+    output
+}
+
+fn insert<'a, T>(mapping: &mut Mapping, key: &str, value: T)
+where
+    YamlValue: From<T>,
+{
+    mapping.insert(YamlValue::String(key.to_string()), YamlValue::from(value));
+}
+
+fn unique_names<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut used = HashSet::new();
+    let mut result = Vec::new();
+    for (index, name) in names.enumerate() {
+        let name = if name.is_empty() {
+            format!("节点{}", index + 1)
+        } else {
+            name.to_string()
+        };
+        let mut candidate = name.clone();
+        let mut duplicate = 2;
+        while used.contains(&candidate) {
+            candidate = format!("{name} ({duplicate})");
+            duplicate += 1;
+        }
+        used.insert(candidate.clone());
+        result.push(candidate);
+    }
+    result
+}
+
+fn transport_name(transport: Transport) -> &'static str {
+    match transport {
+        Transport::Ws => "ws",
+        Transport::Xhttp => "xhttp",
+        Transport::Grpc => "grpc",
+    }
+}
+
+fn protocol_name(protocol: Protocol) -> &'static str {
+    match protocol {
+        Protocol::Vless => "vless",
+        Protocol::Trojan => "trojan",
+        Protocol::Vmess => "vmess",
+    }
+}
+
+fn uri_address(address: &str) -> String {
+    if address.contains(':') {
+        format!("[{address}]")
+    } else {
+        address.to_string()
+    }
+}
+
+fn form_encode(value: &str) -> String {
+    let mut output = String::new();
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'*') {
+            output.push(byte as char);
+        } else if byte == b' ' {
+            output.push('+');
+        } else {
+            output.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    output
+}
+
+fn fragment_encode(value: &str) -> String {
+    let mut output = String::new();
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric()
+            || matches!(
+                byte,
+                b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')'
+            )
+        {
+            output.push(byte as char);
+        } else {
+            output.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    output
+}
+
+fn surge_value(value: &str) -> String {
+    value
+        .chars()
+        .map(|ch| match ch {
+            ',' => "%2C".to_string(),
+            '\n' | '\r' => String::new(),
+            ch => ch.to_string(),
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::options::IspFilters;
+
+    fn options() -> Options {
+        Options {
+            user: "11111111-2222-3333-4444-555555555555".into(),
+            worker_domain: "vps.example.com".into(),
+            node_domain: "worker.example.com".into(),
+            target: Target::Base64,
+            path: "/ws".into(),
+            native: false,
+            preferred_domains: false,
+            domain_sources: vec![DomainSource::Default],
+            protocols: vec![Protocol::Vless],
+            filters: IspFilters {
+                ipv4: true,
+                ipv6: true,
+                mobile: true,
+                unicom: true,
+                telecom: true,
+            },
+            ip_sources: Vec::new(),
+            use_legacy_sources: false,
+            legacy: crate::options::LegacyOptions {
+                epi: false,
+                egi: false,
+                piu: String::new(),
+            },
+            port_mode: PortMode::Std,
+            port_encrypted_only: true,
+            vless_version: "20240405".into(),
+            transport: Transport::Ws,
+            grpc_service_name: "grpc-service".into(),
+            grpc_mode: "gun".into(),
+            grpc_port_mode: "443".into(),
+            ech: None,
+        }
+    }
+
+    fn entry() -> SourceEntry {
+        SourceEntry {
+            ip: "1.1.1.1".into(),
+            port: None,
+            name: None,
+            isp: Some("电信".into()),
+            colo: Some("01".into()),
+        }
+    }
+
+    #[test]
+    fn generates_deterministic_vless_ws_link() {
+        let opts = options();
+        let sources = LoadedSources {
+            batches: vec![crate::sources::SourceBatch {
+                entries: vec![entry()],
+                legacy: false,
+            }],
+            truncated: false,
+        };
+        let generated = generate(&opts, &sources, 100);
+        assert_eq!(generated.nodes.len(), 1);
+        assert_eq!(generated.nodes[0].name, "电信-01-443-WS-TLS");
+        assert_eq!(
+            generated.nodes[0].uri(),
+            "vless://11111111-2222-3333-4444-555555555555@1.1.1.1:443?encryption=none&security=tls&sni=worker.example.com&fp=chrome&type=ws&host=worker.example.com&path=%2Fws&ver=20240405#%E7%94%B5%E4%BF%A1-01-443-WS-TLS"
+        );
+        let first = render(&generated.nodes, Target::Base64).unwrap().0;
+        let second = render(&generated.nodes, Target::Base64).unwrap().0;
+        assert_eq!(first, second);
+    }
+
+    #[test]
+    fn expands_ports_and_respects_protocol_filter() {
+        let mut opts = options();
+        opts.port_mode = PortMode::All;
+        let sources = LoadedSources {
+            batches: vec![crate::sources::SourceBatch {
+                entries: vec![entry()],
+                legacy: false,
+            }],
+            truncated: false,
+        };
+        assert_eq!(generate(&opts, &sources, 100).nodes.len(), 13);
+        opts.protocols = vec![Protocol::Trojan];
+        opts.port_encrypted_only = true;
+        opts.port_mode = PortMode::Std;
+        let mut item = entry();
+        item.port = Some(80);
+        let sources = LoadedSources {
+            batches: vec![crate::sources::SourceBatch {
+                entries: vec![item],
+                legacy: false,
+            }],
+            truncated: false,
+        };
+        assert!(generate(&opts, &sources, 100).nodes.is_empty());
+    }
+
+    #[test]
+    fn grpc_ignores_source_port_and_adds_ech() {
+        let mut opts = options();
+        opts.transport = Transport::Grpc;
+        opts.grpc_port_mode = "both";
+        opts.ech = Some("ech.example.com+https://dns.example/dns".into());
+        let mut item = entry();
+        item.port = Some(2053);
+        let sources = LoadedSources {
+            batches: vec![crate::sources::SourceBatch {
+                entries: vec![item],
+                legacy: false,
+            }],
+            truncated: false,
+        };
+        let nodes = generate(&opts, &sources, 100).nodes;
+        assert_eq!(nodes.len(), 2);
+        assert!(nodes[0].uri().contains(":443?"));
+        assert!(nodes[1].uri().contains(":80?"));
+        assert!(
+            nodes[0]
+                .uri()
+                .contains("ech=ech.example.com%2Bhttps%3A%2F%2Fdns.example%2Fdns")
+        );
+    }
+
+    #[test]
+    fn renders_clash_with_unique_names_and_ipv6() {
+        let mut node = Node {
+            protocol: Protocol::Vmess,
+            name: "节点".into(),
+            address: "2606:4700:4700::1111".into(),
+            port: 443,
+            user: "id".into(),
+            transport: Transport::Grpc,
+            tls: true,
+            domain: "example.com".into(),
+            path: "/".into(),
+            grpc_service_name: "service".into(),
+            grpc_mode: "gun".into(),
+            ech: None,
+            vless_version: "20240405".into(),
+        };
+        let duplicate = node.clone();
+        let yaml = render_clash(&[node.clone(), duplicate]).unwrap();
+        assert!(yaml.contains("type: vmess"));
+        assert!(yaml.contains("server: 2606:4700:4700::1111"));
+        assert!(yaml.contains("name: 节点 (2)"));
+        assert!(yaml.contains("grpc-service-name: service"));
+        assert!(node.uri().starts_with("vmess://"));
+        node.protocol = Protocol::Vless;
+        assert!(node.uri().contains("@[2606:4700:4700::1111]:443"));
+    }
+
+    #[test]
+    fn fallback_node_is_visible() {
+        let opts = options();
+        let generated = generate(
+            &opts,
+            &LoadedSources {
+                batches: Vec::new(),
+                truncated: false,
+            },
+            100,
+        );
+        assert_eq!(generated.nodes[0].name, "所有节点获取失败");
+        assert_eq!(generated.nodes[0].address, "127.0.0.1");
+    }
+}

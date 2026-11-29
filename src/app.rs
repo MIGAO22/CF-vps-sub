@@ -1,0 +1,416 @@
+use crate::{
+    auth::{Auth, CSRF_COOKIE, LoginGate, append_set_cookie, cookie_value},
+    config::Config,
+    error::{AppError, AppResult},
+    fetch::{Fetcher, decode_text},
+    options::Options,
+    sources::{Sources, parse_address_text},
+    subscription, web,
+};
+use axum::{
+    Router,
+    body::Body,
+    extract::{ConnectInfo, DefaultBodyLimit, Form, Path, Request, State},
+    http::{HeaderMap, StatusCode, Uri, header},
+    middleware::{self, Next},
+    response::Response,
+    routing::{get, post},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{collections::HashMap, net::SocketAddr, sync::Arc, time::Duration};
+use tower_http::timeout::TimeoutLayer;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub config: Arc<Config>,
+    pub fetcher: Fetcher,
+    pub sources: Sources,
+    pub auth: Auth,
+}
+
+impl AppState {
+    pub fn new(config: Arc<Config>) -> anyhow::Result<Self> {
+        let fetcher = Fetcher::new(config.upstream_timeout, config.max_response_bytes)?;
+        Ok(Self {
+            sources: Sources::new(config.clone(), fetcher.clone()),
+            auth: Auth::new(config.clone()),
+            config,
+            fetcher,
+        })
+    }
+}
+
+pub fn router(state: AppState) -> Router {
+    Router::new()
+        .route("/", get(home))
+        .route("/health", get(health))
+        .route("/mm-login", get(login_form).post(login))
+        .route("/mm-logout", post(logout))
+        .route("/api/status", get(status))
+        .route("/test-optimize-api", get(test_optimize_api))
+        .route("/test-vps789", get(test_vps789))
+        .route("/test-bestproxy", get(test_bestproxy))
+        .route(
+            "/assets/app.css",
+            get(|| async {
+                web::static_response(
+                    include_str!("../assets/app.css"),
+                    "text/css; charset=utf-8",
+                    "public, max-age=300",
+                )
+            }),
+        )
+        .route(
+            "/assets/app.js",
+            get(|| async {
+                web::static_response(
+                    include_str!("../assets/app.js"),
+                    "application/javascript; charset=utf-8",
+                    "public, max-age=300",
+                )
+            }),
+        )
+        .route(
+            "/assets/login.css",
+            get(|| async {
+                web::static_response(
+                    include_str!("../assets/login.css"),
+                    "text/css; charset=utf-8",
+                    "public, max-age=300",
+                )
+            }),
+        )
+        .route(
+            "/assets/login.js",
+            get(|| async {
+                web::static_response(
+                    include_str!("../assets/login.js"),
+                    "application/javascript; charset=utf-8",
+                    "public, max-age=300",
+                )
+            }),
+        )
+        .route(
+            "/assets/qrcode.min.js",
+            get(|| async { web::qrcode_asset() }),
+        )
+        .route("/{id}/sub", get(subscription))
+        .fallback(not_found)
+        .layer(DefaultBodyLimit::max(64 * 1024))
+        .layer(TimeoutLayer::new(Duration::from_secs(45)))
+        .layer(middleware::from_fn(web::security_headers))
+        .with_state(state)
+}
+
+async fn home(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let password_enabled = state.config.password_enabled();
+    if password_enabled && !state.auth.is_authed(&headers) {
+        return login_form(State(state), headers).await;
+    }
+    let mut csrf = String::new();
+    let mut csrf_cookie = None;
+    if password_enabled {
+        if let Some(existing) = state.auth.csrf_token(&headers) {
+            csrf = existing;
+        } else {
+            csrf = state.auth.fresh_csrf_token();
+            csrf_cookie = Some(state.auth.csrf_cookie_for(&csrf));
+        }
+    }
+    let mut response = web::html_response(
+        web::home_page(&state.config, password_enabled, &csrf),
+        StatusCode::OK,
+    );
+    if let Some(cookie) = csrf_cookie {
+        let _ = append_set_cookie(response.headers_mut(), cookie);
+    }
+    response
+}
+
+async fn login_form(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !state.config.password_enabled() {
+        return AppError::not_found("登录未启用").into_response();
+    }
+    if state.auth.is_authed(&headers) {
+        return web::redirect("/");
+    }
+    let (csrf, set_cookie) = match state.auth.csrf_token(&headers) {
+        Some(token) => (token, None),
+        None => {
+            let token = state.auth.fresh_csrf_token();
+            let cookie = state.auth.csrf_cookie_for(&token);
+            (token, Some(cookie))
+        }
+    };
+    let mut response = web::html_response(web::login_page(&csrf, ""), StatusCode::OK);
+    if let Some(cookie) = set_cookie {
+        let _ = append_set_cookie(response.headers_mut(), cookie);
+    }
+    response
+}
+
+#[derive(Debug, Deserialize)]
+struct LoginForm {
+    password: String,
+    csrf_token: String,
+}
+
+async fn login(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Form(form): Form<LoginForm>,
+) -> Response {
+    if !state.config.password_enabled() {
+        return AppError::not_found("登录未启用").into_response();
+    }
+    if form.password.len() > 1024 {
+        return AppError::bad_request("密码过长").into_response();
+    }
+    let ip = client_ip(&state.config, &headers, peer);
+    if !state
+        .auth
+        .verify_csrf(&form.csrf_token, cookie_value(&headers, CSRF_COOKIE))
+    {
+        return web::html_response(
+            web::login_page(&form.csrf_token, "请求校验失败，请刷新页面后重试"),
+            StatusCode::FORBIDDEN,
+        );
+    }
+    match state.auth.login_gate(&ip) {
+        LoginGate::Locked(retry) => {
+            return web::html_response(
+                web::login_page(
+                    &form.csrf_token,
+                    &format!("尝试次数过多，请在 {retry} 秒后重试"),
+                ),
+                StatusCode::TOO_MANY_REQUESTS,
+            );
+        }
+        LoginGate::Allowed => {}
+    }
+    if !state.auth.verify_password(&form.password) {
+        let locked = state.auth.record_login_failure(&ip).await.is_some();
+        let (message, status) = if locked {
+            ("尝试次数过多，请稍后再试", StatusCode::TOO_MANY_REQUESTS)
+        } else {
+            ("密码错误，请重试", StatusCode::UNAUTHORIZED)
+        };
+        return web::html_response(web::login_page(&form.csrf_token, message), status);
+    }
+    state.auth.record_login_success(&ip);
+    let mut response = web::redirect("/");
+    let _ = append_set_cookie(response.headers_mut(), state.auth.session_cookie());
+    let _ = append_set_cookie(response.headers_mut(), state.auth.csrf_cookie());
+    response
+}
+
+#[derive(Debug, Deserialize)]
+struct LogoutForm {
+    csrf_token: String,
+}
+
+async fn logout(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Form(form): Form<LogoutForm>,
+) -> Response {
+    if !state.config.password_enabled() {
+        return AppError::not_found("登录未启用").into_response();
+    }
+    if !state
+        .auth
+        .verify_csrf(&form.csrf_token, cookie_value(&headers, CSRF_COOKIE))
+    {
+        return AppError::forbidden("请求校验失败").into_response();
+    }
+    let mut response = web::redirect("/");
+    let _ = append_set_cookie(response.headers_mut(), state.auth.cleared_session_cookie());
+    let _ = append_set_cookie(response.headers_mut(), state.auth.cleared_csrf_cookie());
+    response
+}
+
+async fn subscription(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> AppResult<Response> {
+    if state.config.require_auth_sub && !state.auth.is_authed(&headers) {
+        return Err(AppError::unauthorized());
+    }
+    let worker_domain = request_domain(&headers)?;
+    let options = Options::parse(
+        uri.query().unwrap_or_default(),
+        worker_domain,
+        id,
+        &state.config,
+    )?;
+    let sources = state.sources.load(&options).await;
+    let generated = subscription::generate(&options, &sources, state.config.max_nodes);
+    if generated.truncated {
+        tracing::warn!(
+            nodes = generated.nodes.len(),
+            "订阅节点已达到配置上限并截断"
+        );
+    }
+    let (body, content_type) = subscription::render(&generated.nodes, options.target)?;
+    let mut response = (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, content_type),
+            (
+                header::CACHE_CONTROL,
+                "no-store, no-cache, must-revalidate, max-age=0",
+            ),
+        ],
+        body,
+    )
+        .into_response();
+    response.headers_mut().insert(
+        header::CONTENT_DISPOSITION,
+        header::HeaderValue::from_static("inline"),
+    );
+    Ok(response)
+}
+
+async fn health() -> Response {
+    web::json_response(json!({ "status": "ok", "version": env!("CARGO_PKG_VERSION") }))
+}
+
+async fn status(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Response> {
+    require_admin(&state, &headers)?;
+    let cache = state.sources.vps789_status().await;
+    Ok(web::json_response(json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "vps789": cache,
+        "limits": {
+            "max_source_entries": state.config.max_source_entries,
+            "max_nodes": state.config.max_nodes,
+            "max_response_bytes": state.config.max_response_bytes,
+        },
+        "auth": {
+            "password_enabled": state.config.password_enabled(),
+            "subscription_requires_auth": state.config.require_auth_sub,
+        },
+    })))
+}
+
+async fn test_optimize_api(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Query(params): axum::extract::Query<HashMap<String, String>>,
+) -> AppResult<Response> {
+    require_admin(&state, &headers)?;
+    let url = params
+        .get("url")
+        .ok_or_else(|| AppError::bad_request("缺少 url 参数"))?;
+    if url.len() > 2048 {
+        return Err(AppError::bad_request("url 过长"));
+    }
+    let response = state
+        .fetcher
+        .get(url)
+        .await
+        .map_err(|error| AppError::bad_request(format!("无法抓取列表: {error}")))?;
+    if !response.status.is_success() {
+        return Err(AppError::unavailable(format!(
+            "上游返回 HTTP {}",
+            response.status.as_u16()
+        )));
+    }
+    let mut entries = parse_address_text(&decode_text(&response.bytes), 443);
+    entries.truncate(1000);
+    Ok(web::json_response(json!({
+        "url": url,
+        "status": response.status.as_u16(),
+        "bytes": response.bytes.len(),
+        "count": entries.len(),
+        "entries": entries,
+    })))
+}
+
+async fn test_vps789(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Response> {
+    require_admin(&state, &headers)?;
+    let result = state.sources.refresh_vps789().await;
+    Ok(web::json_response(json!({
+        "source": result.source,
+        "detail": result.detail,
+        "data": result.data,
+    })))
+}
+
+async fn test_bestproxy(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Response> {
+    require_admin(&state, &headers)?;
+    Ok(web::json_response(
+        json!({ "results": state.sources.probe_bestproxy().await }),
+    ))
+}
+
+async fn not_found(uri: Uri) -> Response {
+    if uri.path() == "/favicon.ico" {
+        return Response::builder()
+            .status(StatusCode::NO_CONTENT)
+            .body(Body::empty())
+            .unwrap_or_else(|_| web::empty_response());
+    }
+    AppError::not_found("页面不存在").into_response()
+}
+
+fn require_admin(state: &AppState, headers: &HeaderMap) -> AppResult<()> {
+    if !state.config.password_enabled() || !state.auth.is_authed(headers) {
+        return Err(AppError::not_found("调试接口未启用"));
+    }
+    Ok(())
+}
+
+fn request_domain(headers: &HeaderMap) -> AppResult<String> {
+    let host = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(|| AppError::bad_request("缺少 Host 请求头"))?;
+    if host.len() > 255
+        || host
+            .chars()
+            .any(|ch| ch.is_control() || ch.is_whitespace() || matches!(ch, '/' | '?' | '#' | '@'))
+    {
+        return Err(AppError::bad_request("Host 请求头无效"));
+    }
+    let url = url::Url::parse(&format!("http://{host}"))
+        .map_err(|_| AppError::bad_request("Host 请求头无效"))?;
+    let domain = url
+        .host_str()
+        .ok_or_else(|| AppError::bad_request("Host 请求头无效"))?;
+    crate::options::validate_domain(domain, "Host")
+}
+
+fn client_ip(config: &Config, headers: &HeaderMap, peer: SocketAddr) -> String {
+    if config.trust_proxy {
+        if let Some(value) = headers
+            .get("x-forwarded-for")
+            .and_then(|value| value.to_str().ok())
+        {
+            if let Some(first) = value.split(',').next().map(str::trim) {
+                if let Ok(ip) = first.parse::<std::net::IpAddr>() {
+                    return ip.to_string();
+                }
+            }
+        }
+    }
+    peer.ip().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn request_domain_rejects_invalid_host() {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, "example.com:3000".parse().unwrap());
+        assert_eq!(request_domain(&headers).unwrap(), "example.com");
+        headers.insert(header::HOST, "evil.com/path".parse().unwrap());
+        assert!(request_domain(&headers).is_err());
+    }
+}

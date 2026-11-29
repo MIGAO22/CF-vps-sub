@@ -1,0 +1,1767 @@
+/* ============================================================
+           液态玻璃 · 水感主题 (Liquid Glass / Water)
+           ------------------------------------------------------------
+           设计要点：
+           1. 卡片本体：一整块厚水玻璃——水体渐变（上浅下深）+ 高饱和模糊折射背后的画面
+           2. 水面（.card::before）：液面亮线 + 涟漪圈 + 入射柔光 + 斜向反光条 + 挂壁水珠
+           3. 水里的光（.card::after）：模糊后的青绿焦散（caustics），缓慢游动 + 明暗呼吸
+           4. 开关：玻璃轨道内注入绿色液体，白色玻璃珠作为滑块
+           5. 按钮：湿润的高光层 + 深色水体层，按下时轻微回弹
+           ============================================================ */
+        :root {
+            --secondary-text: #5b6573;
+            --page-bg: #f1f6fc;
+            --page-bg-rgb: 241, 246, 252;
+            --ink: #11151b;
+            --ink-soft: #3a434f;
+            --accent: #0a84ff;
+            --accent-deep: #0060df;
+            --glass-line: rgba(255, 255, 255, 0.72);
+            --glass-line-strong: rgba(255, 255, 255, 0.95);
+            --glass-shadow: rgba(9, 24, 46, 0.22);
+            --hairline: rgba(110, 135, 165, 0.18);
+        }
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --secondary-text: #9aa4b2;
+                --page-bg: #05070b;
+                --page-bg-rgb: 5, 7, 11;
+                --ink: #f2f5f9;
+                --ink-soft: #c8d0da;
+                --accent: #5ac8fa;
+                --accent-deep: #0a84ff;
+                --glass-line: rgba(255, 255, 255, 0.22);
+                --glass-line-strong: rgba(255, 255, 255, 0.36);
+                --glass-shadow: rgba(0, 0, 0, 0.6);
+                --hairline: rgba(255, 255, 255, 0.09);
+            }
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        html {
+            height: 100%;
+            height: -webkit-fill-available;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Helvetica Neue', Arial, sans-serif;
+            position: relative;
+            min-height: 100vh;
+            min-height: 100dvh;
+            padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+            color: var(--ink);
+            overflow-x: hidden;
+            -webkit-overflow-scrolling: touch;
+            /* 页面底色里也兑一点水：三团青蓝色光晕 + 冷白渐变 */
+            background: linear-gradient(180deg, #eaf1f9 0%, #f6faff 40%, #f6faff 62%, #edf7f2 100%);
+        }
+
+        /* 固定在视口上的水色光晕：滚动时玻璃始终有颜色可以折射 */
+        body::before {
+            content: "";
+            position: fixed;
+            inset: 0;
+            z-index: 0;
+            pointer-events: none;
+            background:
+                radial-gradient(55% 42% at 10% 6%, rgba(110, 190, 255, 0.42), rgba(110, 190, 255, 0) 70%),
+                radial-gradient(48% 38% at 94% 14%, rgba(130, 255, 200, 0.36), rgba(130, 255, 200, 0) 72%),
+                radial-gradient(60% 46% at 46% 96%, rgba(170, 170, 255, 0.34), rgba(170, 170, 255, 0) 72%),
+                radial-gradient(52% 46% at 50% 44%, rgba(140, 215, 255, 0.32), rgba(140, 215, 255, 0) 72%),
+                radial-gradient(40% 30% at 72% 62%, rgba(140, 240, 255, 0.24), rgba(140, 240, 255, 0) 70%);
+            animation: auraDrift 30s ease-in-out infinite alternate;
+        }
+
+        @keyframes auraDrift {
+            0%   { transform: scale(1) translate3d(0, 0, 0); }
+            50%  { transform: scale(1.08) translate3d(1.5%, -1%, 0); }
+            100% { transform: scale(1.03) translate3d(-1.5%, 1.5%, 0); }
+        }
+
+        @supports (-webkit-touch-callout: none) {
+            body { height: -webkit-fill-available; }
+        }
+
+        .container {
+            position: relative;
+            z-index: 1;
+            max-width: 600px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+
+        /* 平板 / 桌面 / 大屏 */
+        @media (min-width: 768px) and (max-width: 1024px) {
+            .container { max-width: 720px; padding: 24px 32px; }
+            .header { padding: 56px 24px 40px; }
+            .header h1 { font-size: 36px; }
+            .header p { font-size: 16px; }
+        }
+        @media (min-width: 1025px) {
+            .container { max-width: 780px; padding: 24px 40px; }
+            .header { padding: 64px 24px 40px; }
+            .header h1 { font-size: 42px; }
+            .header p { font-size: 18px; }
+            .card { margin-bottom: 24px; padding: 32px; }
+        }
+        @media (min-width: 1440px) {
+            .container { max-width: 900px; padding: 32px 48px; }
+            .header { padding: 72px 24px 48px; }
+            .header h1 { font-size: 48px; }
+        }
+
+        /* ===== 页头 ===== */
+        .header {
+            text-align: center;
+            padding: 48px 20px 32px;
+        }
+        .header h1 {
+            font-size: clamp(28px, 6vw, 40px);
+            font-weight: 800;
+            letter-spacing: -0.6px;
+            line-height: 1.1;
+            margin-bottom: 10px;
+            color: var(--ink);
+            text-shadow: 0 2px 18px rgba(255, 255, 255, 0.9), 0 1px 1px rgba(255, 255, 255, 0.95);
+        }
+        .header p {
+            font-size: 17px;
+            font-weight: 400;
+            line-height: 1.5;
+            color: var(--secondary-text);
+            text-shadow: 0 1px 10px rgba(255, 255, 255, 0.9);
+        }
+
+        /* ============================================================
+           玻璃卡片本体：一整块“水汪汪”的厚水玻璃
+           ------------------------------------------------------------
+           分三层叠出水的体积感：
+             ① 本体   = 水体（顶部入射光 → 中层青蓝 → 底部沉积的深水）
+             ② ::before = 水面（液面亮线 + 涟漪圈 + 反光条 + 挂在玻璃上的水珠）
+             ③ ::after  = 水里的光（焦散 caustics，模糊后缓慢游动）
+           ============================================================ */
+        .card {
+            position: relative;
+            isolation: isolate;
+            width: 100%;
+            padding: 28px;
+            margin-bottom: 22px;
+            border-radius: 30px;
+            overflow: hidden;
+            color: var(--ink);
+            /* 水体：越往下越深、越蓝，像一池清水 */
+            background:
+                linear-gradient(180deg,
+                    rgba(255, 255, 255, 0.58) 0%,
+                    rgba(238, 253, 255, 0.30) 14%,
+                    rgba(212, 246, 255, 0.17) 38%,
+                    rgba(186, 234, 250, 0.15) 66%,
+                    rgba(156, 218, 244, 0.26) 100%),
+                linear-gradient(158deg,
+                    rgba(206, 248, 255, 0.42) 0%,
+                    rgba(168, 232, 255, 0.26) 30%,
+                    rgba(146, 224, 236, 0.20) 62%,
+                    rgba(120, 204, 232, 0.30) 100%);
+            /* 模糊 + 高饱和 + 微对比：背后的照片像透过水看 */
+            -webkit-backdrop-filter: blur(26px) saturate(235%) brightness(1.06) contrast(1.04);
+            backdrop-filter: blur(26px) saturate(235%) brightness(1.06) contrast(1.04);
+            border: 1px solid rgba(255, 255, 255, 0.62);
+            box-shadow:
+                0 28px 56px -24px var(--glass-shadow),
+                0 14px 34px -20px rgba(18, 118, 170, 0.30),
+                0 8px 20px -12px rgba(9, 24, 46, 0.16),
+                inset 0 1px 1px rgba(255, 255, 255, 1),
+                /* 底部积水：贴着下沿的一圈青色内发光 */
+                inset 0 -34px 44px -32px rgba(148, 234, 255, 0.85),
+                inset 0 -12px 20px -16px rgba(56, 168, 214, 0.38),
+                inset 1px 0 0 rgba(170, 230, 255, 0.42),
+                inset -1px 0 0 rgba(255, 190, 235, 0.18),
+                inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+            transition: transform 0.4s cubic-bezier(0.22, 1, 0.36, 1),
+                        box-shadow 0.4s ease,
+                        background 0.4s ease,
+                        border-color 0.4s ease;
+        }
+
+        /* 水面：液面亮线 + 两圈涟漪 + 入射柔光 + 斜向反光条 + 玻璃上的水珠 */
+        .card::before {
+            content: "";
+            position: absolute;
+            inset: 0;
+            border-radius: inherit;
+            z-index: -1;
+            pointer-events: none;
+            background:
+                /* 液面：最上沿一条亮线（水面与空气的分界） */
+                linear-gradient(180deg,
+                    rgba(255, 255, 255, 0.95) 0%,
+                    rgba(255, 255, 255, 0) 3px),
+                /* 涟漪：从底部中心荡开的同心圈，两圈错开 */
+                radial-gradient(125% 68% at 50% 120%,
+                    rgba(255, 255, 255, 0) 0 29%,
+                    rgba(255, 255, 255, 0.20) 30% 31.6%,
+                    rgba(255, 255, 255, 0) 33% 39.5%,
+                    rgba(190, 240, 255, 0.28) 40.5% 42.2%,
+                    rgba(255, 255, 255, 0) 44% 53%,
+                    rgba(255, 255, 255, 0.16) 54% 55.6%,
+                    rgba(255, 255, 255, 0) 58%),
+                /* 左上大面积入射柔光 */
+                radial-gradient(120% 78% at 10% -12%,
+                    rgba(255, 255, 255, 0.74) 0%,
+                    rgba(255, 255, 255, 0.18) 30%,
+                    rgba(255, 255, 255, 0) 58%),
+                radial-gradient(70% 46% at 92% -8%,
+                    rgba(206, 246, 255, 0.55) 0%,
+                    rgba(206, 246, 255, 0) 58%),
+                /* 斜向的反光条：水面上被扫过的一道亮光 */
+                linear-gradient(104deg,
+                    rgba(255, 255, 255, 0) 36%,
+                    rgba(255, 255, 255, 0.30) 45%,
+                    rgba(255, 255, 255, 0.06) 50%,
+                    rgba(255, 255, 255, 0) 60%),
+                /* 水珠：亮点 + 冷色边 + 淡淡的投影，右上一颗大的带两颗小的 */
+                radial-gradient(circle at 86% 21%,
+                    rgba(255, 255, 255, 0.96) 0 2.4px,
+                    rgba(214, 242, 255, 0.42) 3.2px,
+                    rgba(112, 176, 220, 0.22) 4.6px,
+                    rgba(255, 255, 255, 0) 6px),
+                radial-gradient(circle at 82.2% 26.4%,
+                    rgba(255, 255, 255, 0.88) 0 1.2px,
+                    rgba(150, 200, 235, 0.24) 2.1px,
+                    rgba(255, 255, 255, 0) 3px),
+                radial-gradient(circle at 90% 30.5%,
+                    rgba(255, 255, 255, 0.82) 0 1px,
+                    rgba(150, 200, 235, 0.20) 1.8px,
+                    rgba(255, 255, 255, 0) 2.6px),
+                radial-gradient(circle at 13.5% 87%,
+                    rgba(255, 255, 255, 0.92) 0 1.7px,
+                    rgba(160, 210, 240, 0.26) 2.7px,
+                    rgba(255, 255, 255, 0) 3.8px),
+                radial-gradient(circle at 18.6% 91.5%,
+                    rgba(255, 255, 255, 0.78) 0 1px,
+                    rgba(150, 200, 235, 0.20) 1.8px,
+                    rgba(255, 255, 255, 0) 2.6px),
+                /* 底边反光：水贴着玻璃下沿的一层亮 */
+                linear-gradient(0deg,
+                    rgba(255, 255, 255, 0) 83%,
+                    rgba(216, 246, 255, 0.36) 100%);
+        }
+
+        /* 水里的光：焦散（caustics）——模糊后的青绿光斑在水里缓慢游动 */
+        .card::after {
+            content: "";
+            position: absolute;
+            /* 层要够大，漂移时四边才不会露空 */
+            inset: -40%;
+            border-radius: inherit;
+            z-index: -1;
+            pointer-events: none;
+            opacity: 0.92;
+            /* 不模糊就像彩色气球，模糊之后才是水里的光 */
+            filter: blur(16px);
+            /* screen 只会提亮不会压暗，所以文字始终清楚 */
+            mix-blend-mode: screen;
+            background:
+                radial-gradient(30% 24% at 26% 66%, rgba(120, 225, 255, 0.52), rgba(120, 225, 255, 0) 70%),
+                radial-gradient(26% 20% at 70% 78%, rgba(130, 255, 205, 0.46), rgba(130, 255, 205, 0) 70%),
+                radial-gradient(22% 17% at 56% 24%, rgba(180, 215, 255, 0.44), rgba(180, 215, 255, 0) 72%),
+                radial-gradient(18% 14% at 40% 46%, rgba(205, 250, 255, 0.40), rgba(205, 250, 255, 0) 72%),
+                radial-gradient(34% 26% at 84% 42%, rgba(150, 235, 255, 0.32), rgba(150, 235, 255, 0) 74%),
+                radial-gradient(28% 22% at 12% 30%, rgba(175, 255, 230, 0.28), rgba(175, 255, 230, 0) 74%);
+            /* 位置漂移 + 亮度呼吸，两层都用合成器友好的属性，不掉帧 */
+            animation: waterDrift 26s ease-in-out infinite alternate,
+                       causticsGlow 9s ease-in-out infinite alternate;
+            /* 只过渡 filter：opacity 正被动画占用，过渡会互相打架 */
+            transition: filter 0.6s ease;
+        }
+
+        @keyframes waterDrift {
+            0%   { transform: translate3d(-2%, 1%, 0) scale(1) rotate(0deg); }
+            50%  { transform: translate3d(2%, -1.5%, 0) scale(1.06) rotate(2deg); }
+            100% { transform: translate3d(1%, 2%, 0) scale(1.02) rotate(-2deg); }
+        }
+
+        /* 水光的明暗起伏：像水面被风拂过 */
+        @keyframes causticsGlow {
+            0%   { opacity: 0.78; }
+            45%  { opacity: 0.98; }
+            100% { opacity: 0.84; }
+        }
+
+        @media (hover: hover) {
+            .card:hover {
+                transform: translateY(-2px);
+                /* 手指/鼠标靠近时，水更亮、更浅，像光透进水里 */
+                background:
+                    linear-gradient(180deg,
+                        rgba(255, 255, 255, 0.68) 0%,
+                        rgba(244, 255, 255, 0.40) 14%,
+                        rgba(222, 250, 255, 0.26) 38%,
+                        rgba(198, 240, 253, 0.24) 66%,
+                        rgba(168, 226, 248, 0.32) 100%),
+                    linear-gradient(158deg,
+                        rgba(214, 250, 255, 0.50) 0%,
+                        rgba(178, 238, 255, 0.34) 30%,
+                        rgba(156, 230, 240, 0.26) 62%,
+                        rgba(130, 212, 238, 0.34) 100%);
+                border-color: rgba(255, 255, 255, 0.78);
+                box-shadow:
+                    0 34px 64px -26px rgba(9, 24, 46, 0.30),
+                    0 18px 40px -22px rgba(18, 128, 180, 0.36),
+                    0 10px 24px -12px rgba(9, 24, 46, 0.20),
+                    inset 0 1px 1px rgba(255, 255, 255, 1),
+                    inset 0 -36px 46px -32px rgba(160, 240, 255, 0.92),
+                    inset 0 -12px 20px -16px rgba(56, 168, 214, 0.42),
+                    inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+            }
+            /* 光斑更亮一点：水被搅动后光也活了起来 */
+            .card:hover::after {
+                opacity: 1;
+                filter: blur(14px);
+            }
+        }
+
+        /* 文字给一点白色内发光，压在照片上也清楚 */
+        .card label,
+        .card .form-label,
+        .card .list-item-label {
+            text-shadow: 0 1px 1px rgba(255, 255, 255, 0.55);
+        }
+
+        /* ===== 背景照片墙 ===== */
+        #bg-wall {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            width: 100%;
+            height: auto;
+            aspect-ratio: 16 / 9;
+            overflow: hidden;
+            background-size: cover;
+            background-position: center center;
+            background-repeat: no-repeat;
+            background-attachment: scroll;
+            z-index: 0;
+            pointer-events: none;
+            line-height: 0;
+            transition: opacity 0.5s ease;
+            -webkit-transform: translateZ(0);
+            transform: translateZ(0);
+            -webkit-backface-visibility: hidden;
+            backface-visibility: hidden;
+        }
+
+        /* 照片顶部盖一层薄雾，标题更清楚（也像玻璃上的水汽） */
+        #bg-wall::before {
+            content: "";
+            position: absolute;
+            inset: 0;
+            background: linear-gradient(180deg,
+                rgba(var(--page-bg-rgb), 0.34) 0%,
+                rgba(var(--page-bg-rgb), 0) 34%);
+            pointer-events: none;
+        }
+
+        /* 照片底部淡出到页面底色，不露硬边 */
+        #bg-wall::after {
+            content: "";
+            position: absolute;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            height: 240px;
+            background: linear-gradient(to bottom,
+                rgba(var(--page-bg-rgb), 0) 0%,
+                rgba(var(--page-bg-rgb), 0.65) 55%,
+                rgba(var(--page-bg-rgb), 1) 100%);
+            pointer-events: none;
+        }
+
+        #bg-wall.hidden { display: none; }
+
+        /* ===== 右上角悬浮玻璃胶囊（切换背景 / 退出登录） ===== */
+        .bg-toggle {
+            position: fixed;
+            top: 16px;
+            right: 16px;
+            z-index: 9999;
+            display: flex;
+            align-items: center;
+            gap: 9px;
+            padding: 8px 14px;
+            border-radius: 22px;
+            font-size: 13px;
+            font-weight: 600;
+            letter-spacing: 0.2px;
+            color: var(--ink);
+            cursor: pointer;
+            user-select: none;
+            -webkit-user-select: none;
+            background:
+                linear-gradient(180deg,
+                    rgba(255, 255, 255, 0.72) 0%,
+                    rgba(255, 255, 255, 0.28) 46%,
+                    rgba(255, 255, 255, 0.38) 100%),
+                linear-gradient(160deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.10));
+            -webkit-backdrop-filter: blur(18px) saturate(190%) brightness(1.06);
+            backdrop-filter: blur(18px) saturate(190%) brightness(1.06);
+            border: 1px solid rgba(255, 255, 255, 0.72);
+            box-shadow:
+                0 10px 24px -12px rgba(9, 24, 46, 0.42),
+                0 2px 6px -2px rgba(9, 24, 46, 0.16),
+                inset 0 1px 0 rgba(255, 255, 255, 0.95),
+                inset 0 -8px 12px -12px rgba(255, 255, 255, 0.95);
+            transition: transform 0.25s ease, box-shadow 0.25s ease, background 0.25s ease;
+        }
+
+        .bg-toggle:active { transform: scale(0.96); }
+
+        @media (hover: hover) {
+            .bg-toggle:hover {
+                background:
+                    linear-gradient(180deg,
+                        rgba(255, 255, 255, 0.85) 0%,
+                        rgba(255, 255, 255, 0.38) 46%,
+                        rgba(255, 255, 255, 0.48) 100%),
+                    linear-gradient(160deg, rgba(255, 255, 255, 0.30), rgba(255, 255, 255, 0.14));
+                box-shadow:
+                    0 14px 30px -12px rgba(9, 24, 46, 0.48),
+                    0 2px 6px -2px rgba(9, 24, 46, 0.18),
+                    inset 0 1px 0 rgba(255, 255, 255, 1),
+                    inset 0 -8px 12px -12px rgba(255, 255, 255, 0.95);
+            }
+        }
+
+        .logout-toggle {
+            top: 64px;
+        }
+
+        /* ===== 表单 ===== */
+        .form-group { margin-bottom: 24px; }
+        .form-group:last-child { margin-bottom: 0; }
+
+        .form-group label,
+        .form-group .form-label {
+            display: block;
+            margin-bottom: 8px;
+            font-size: 12.5px;
+            font-weight: 700;
+            letter-spacing: 0.6px;
+            text-transform: uppercase;
+            color: var(--secondary-text);
+        }
+
+        .form-group input,
+        .form-group textarea {
+            width: 100%;
+            padding: 14px 16px;
+            font-family: inherit;
+            font-size: 17px;
+            font-weight: 400;
+            color: var(--ink);
+            border-radius: 15px;
+            outline: none;
+            -webkit-appearance: none;
+            appearance: none;
+            /* 输入框是一块更厚的凸面玻璃 */
+            background:
+                linear-gradient(180deg,
+                    rgba(255, 255, 255, 0.72) 0%,
+                    rgba(255, 255, 255, 0.34) 55%,
+                    rgba(255, 255, 255, 0.50) 100%);
+            border: 1px solid rgba(255, 255, 255, 0.90);
+            box-shadow:
+                inset 0 1px 0 rgba(255, 255, 255, 1),
+                inset 0 9px 16px -14px rgba(20, 60, 110, 0.55),
+                inset 0 -2px 4px rgba(255, 255, 255, 0.70),
+                0 1px 2px rgba(9, 24, 46, 0.06);
+            transition: background 0.3s ease, box-shadow 0.3s ease,
+                        border-color 0.3s ease, transform 0.2s ease;
+        }
+
+        .form-group input:focus,
+        .form-group textarea:focus {
+            background:
+                linear-gradient(180deg,
+                    rgba(255, 255, 255, 0.88) 0%,
+                    rgba(255, 255, 255, 0.50) 55%,
+                    rgba(255, 255, 255, 0.64) 100%);
+            border-color: rgba(10, 132, 255, 0.55);
+            box-shadow:
+                inset 0 1px 0 rgba(255, 255, 255, 1),
+                inset 0 9px 16px -14px rgba(20, 60, 110, 0.45),
+                0 0 0 4px rgba(10, 132, 255, 0.16),
+                0 8px 20px -14px rgba(10, 132, 255, 0.55);
+            transform: translateY(-1px);
+        }
+
+        .form-group input::placeholder,
+        .form-group textarea::placeholder {
+            color: rgba(90, 105, 125, 0.72);
+        }
+
+        .form-group small {
+            display: block;
+            margin-top: 8px;
+            font-size: 13px;
+            line-height: 1.45;
+            color: var(--secondary-text);
+        }
+
+        /* ===== 列表行 ===== */
+        .list-item {
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 14px;
+            min-height: 54px;
+            padding: 14px 12px;
+            margin: 0 -12px;
+            border-radius: 18px;
+            border-bottom: 1px solid var(--hairline);
+            cursor: pointer;
+            transition: background 0.25s ease, box-shadow 0.25s ease, transform 0.2s ease;
+        }
+
+        .list-item:last-child { border-bottom: none; }
+
+        @media (hover: hover) {
+            .list-item:hover {
+                background: rgba(255, 255, 255, 0.34);
+                box-shadow:
+                    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+                    0 8px 18px -16px rgba(9, 24, 46, 0.55);
+            }
+        }
+
+        .list-item:active {
+            background: rgba(255, 255, 255, 0.50);
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95);
+            transform: scale(0.995);
+        }
+
+        .list-item-label {
+            flex: 1;
+            font-size: 17px;
+            font-weight: 500;
+            line-height: 1.35;
+            color: var(--ink);
+        }
+
+        .list-item-description {
+            margin-top: 4px;
+            font-size: 13px;
+            line-height: 1.45;
+            color: var(--secondary-text);
+        }
+
+        /* ============================================================
+           玻璃水开关
+           ------------------------------------------------------------
+           轨道 = 挖空的玻璃槽；::before = 里面注入的绿色液体；
+           ::after = 一颗白色玻璃珠（顶部强高光 + 底部环境反光）
+           ============================================================ */
+        .switch {
+            --sw-w: 54px;
+            --sw-h: 34px;
+            --sw-pad: 4px;
+            --sw-bd: 1px;   /* 轨道边框宽度：圆点定位要减去它，否则会偏右下、不在横条正中 */
+            position: relative;
+            isolation: isolate;
+            width: var(--sw-w);
+            height: var(--sw-h);
+            flex: 0 0 auto;
+            border-radius: 999px;
+            cursor: pointer;
+            /* 凹槽：上半部压暗、下半部有反光，像在玻璃里挖出一条槽 */
+            background:
+                linear-gradient(180deg,
+                    rgba(120, 155, 200, 0.70) 0%,
+                    rgba(145, 175, 210, 0.55) 45%,
+                    rgba(185, 210, 238, 0.50) 100%);
+            -webkit-backdrop-filter: blur(10px) saturate(180%);
+            backdrop-filter: blur(10px) saturate(180%);
+            border: var(--sw-bd) solid rgba(255, 255, 255, 0.82);
+            box-shadow:
+                inset 0 4px 7px rgba(20, 50, 90, 0.45),
+                inset 0 -2px 3px rgba(255, 255, 255, 0.85),
+                inset 0 0 10px rgba(40, 80, 130, 0.12),
+                0 2px 5px rgba(9, 24, 46, 0.14);
+            transition: background 0.45s ease, box-shadow 0.45s ease,
+                        border-color 0.3s ease, transform 0.2s ease;
+        }
+
+        /* 槽里的水（未开启时是透明的，开启后注满） */
+        .switch::before {
+            content: "";
+            position: absolute;
+            inset: 0;
+            z-index: 1;
+            border-radius: inherit;
+            background:
+                radial-gradient(circle at 19% 66%, rgba(255, 255, 255, 0.85) 0 5%, rgba(255, 255, 255, 0) 6.5%),
+                radial-gradient(circle at 32% 38%, rgba(255, 255, 255, 0.65) 0 3.5%, rgba(255, 255, 255, 0) 5%),
+                radial-gradient(circle at 26% 82%, rgba(255, 255, 255, 0.50) 0 2.5%, rgba(255, 255, 255, 0) 4%),
+                radial-gradient(62% 95% at 16% 8%,
+                    rgba(255, 255, 255, 0.96) 0%,
+                    rgba(255, 255, 255, 0.26) 30%,
+                    rgba(255, 255, 255, 0) 58%),
+                linear-gradient(180deg,
+                    rgba(255, 255, 255, 0) 10%,
+                    rgba(255, 255, 255, 0.48) 18%,
+                    rgba(255, 255, 255, 0) 30%),
+                linear-gradient(104deg,
+                    rgba(255, 255, 255, 0) 40%,
+                    rgba(255, 255, 255, 0.28) 48%,
+                    rgba(255, 255, 255, 0) 56%),
+                linear-gradient(180deg,
+                    #c9ffe0 0%,
+                    #6eeaa4 18%,
+                    #2ecf6f 46%,
+                    #12a94f 72%,
+                    #087a37 100%);
+            box-shadow:
+                inset 0 3px 3px rgba(255, 255, 255, 0.60),
+                inset 0 -7px 11px rgba(0, 70, 30, 0.34),
+                inset 0 0 0 1px rgba(255, 255, 255, 0.20);
+            opacity: 0;
+            transform: scale(0.92);
+            transition: opacity 0.4s ease, transform 0.5s cubic-bezier(0.34, 1.4, 0.5, 1);
+        }
+
+        .switch.active::before {
+            opacity: 1;
+            transform: scale(1);
+        }
+
+        .switch.active {
+            border-color: rgba(255, 255, 255, 0.90);
+            box-shadow:
+                inset 0 3px 6px rgba(0, 60, 26, 0.30),
+                inset 0 -2px 4px rgba(255, 255, 255, 0.80),
+                inset 0 0 0 1px rgba(255, 255, 255, 0.35),
+                0 6px 18px -4px rgba(52, 199, 89, 0.55),
+                0 2px 6px rgba(9, 24, 46, 0.10);
+        }
+
+        /* 玻璃珠滑块 */
+        .switch::after {
+            content: "";
+            position: absolute;
+            top: calc(var(--sw-pad) - var(--sw-bd));
+            left: calc(var(--sw-pad) - var(--sw-bd));
+            z-index: 2;
+            width: calc(var(--sw-h) - var(--sw-pad) * 2);
+            height: calc(var(--sw-h) - var(--sw-pad) * 2);
+            border-radius: 50%;
+            /* 玻璃珠：左上强高光，向右下透出一点蓝灰环境色 */
+            background:
+                radial-gradient(circle at 30% 22%,
+                    rgba(255, 255, 255, 1) 0%,
+                    rgba(255, 255, 255, 0.94) 9%,
+                    rgba(255, 255, 255, 0.52) 28%,
+                    rgba(255, 255, 255, 0.16) 50%,
+                    rgba(255, 255, 255, 0.34) 74%,
+                    rgba(255, 255, 255, 0.80) 100%),
+                linear-gradient(160deg, rgba(255, 255, 255, 0.80) 0%, rgba(226, 240, 255, 0.45) 58%, rgba(255, 255, 255, 0.75) 100%);
+            border: 0.5px solid rgba(255, 255, 255, 0.82);
+            box-shadow:
+                0 2px 5px rgba(3, 15, 35, 0.28),
+                inset 0 1px 1px rgba(255, 255, 255, 0.95),
+                inset 0 -2px 3px rgba(90, 130, 175, 0.22),
+                inset 0 0 0 0.5px rgba(255, 255, 255, 0.55);
+            transition: transform 0.45s cubic-bezier(0.34, 1.56, 0.64, 1),
+                        box-shadow 0.3s ease;
+        }
+
+        .switch.active::after {
+            transform: translateX(calc(var(--sw-w) - var(--sw-h)));
+            box-shadow:
+                0 3px 8px rgba(4, 50, 22, 0.35),
+                inset 0 1px 1px rgba(255, 255, 255, 0.90),
+                inset 0 -2px 3px rgba(70, 150, 110, 0.25),
+                inset 0 0 0 0.5px rgba(255, 255, 255, 0.55);
+        }
+
+        .switch:active::after { transform: scale(0.94); }
+        .switch.active:active::after {
+            transform: translateX(calc(var(--sw-w) - var(--sw-h))) scale(0.94);
+        }
+
+        /* 悬浮胶囊里的迷你开关：同一套玻璃水，只是更小 */
+        .bg-toggle .mini-switch {
+            --sw-w: 40px;
+            --sw-h: 24px;
+            --sw-pad: 3px;
+            --sw-bd: 1px;
+            position: relative;
+            isolation: isolate;
+            width: var(--sw-w);
+            height: var(--sw-h);
+            flex: 0 0 auto;
+            border-radius: 999px;
+            cursor: pointer;
+            background:
+                linear-gradient(180deg,
+                    rgba(120, 155, 200, 0.70) 0%,
+                    rgba(145, 175, 210, 0.55) 45%,
+                    rgba(185, 210, 238, 0.50) 100%);
+            border: var(--sw-bd) solid rgba(255, 255, 255, 0.82);
+            box-shadow:
+                inset 0 4px 7px rgba(20, 50, 90, 0.45),
+                inset 0 -2px 3px rgba(255, 255, 255, 0.85),
+                inset 0 0 10px rgba(40, 80, 130, 0.12),
+                0 2px 5px rgba(9, 24, 46, 0.14);
+            transition: background 0.45s ease, box-shadow 0.45s ease, border-color 0.3s ease;
+        }
+
+        .bg-toggle .mini-switch::before {
+            content: "";
+            position: absolute;
+            inset: 0;
+            z-index: 1;
+            border-radius: inherit;
+            background:
+                radial-gradient(circle at 19% 66%, rgba(255, 255, 255, 0.85) 0 5%, rgba(255, 255, 255, 0) 6.5%),
+                radial-gradient(circle at 32% 38%, rgba(255, 255, 255, 0.65) 0 3.5%, rgba(255, 255, 255, 0) 5%),
+                radial-gradient(circle at 26% 82%, rgba(255, 255, 255, 0.50) 0 2.5%, rgba(255, 255, 255, 0) 4%),
+                radial-gradient(72% 120% at 18% 8%,
+                    rgba(255, 255, 255, 0.96) 0%,
+                    rgba(255, 255, 255, 0.26) 30%,
+                    rgba(255, 255, 255, 0) 58%),
+                linear-gradient(180deg,
+                    rgba(255, 255, 255, 0) 10%,
+                    rgba(255, 255, 255, 0.48) 18%,
+                    rgba(255, 255, 255, 0) 30%),
+                linear-gradient(104deg,
+                    rgba(255, 255, 255, 0) 40%,
+                    rgba(255, 255, 255, 0.28) 48%,
+                    rgba(255, 255, 255, 0) 56%),
+                linear-gradient(180deg, #d6ffe6 0%, #7cf0ad 18%, #38d97c 46%, #17b457 72%, #0b8f42 100%);
+            box-shadow:
+                inset 0 3px 3px rgba(255, 255, 255, 0.60),
+                inset 0 -7px 11px rgba(0, 70, 30, 0.34),
+                inset 0 0 0 1px rgba(255, 255, 255, 0.20);
+            opacity: 0;
+            transform: scale(0.92);
+            transition: opacity 0.4s ease, transform 0.5s cubic-bezier(0.34, 1.4, 0.5, 1);
+        }
+
+        .bg-toggle .mini-switch.active::before {
+            opacity: 1;
+            transform: scale(1);
+        }
+
+        .bg-toggle .mini-switch::after {
+            content: "";
+            position: absolute;
+            top: calc(var(--sw-pad) - var(--sw-bd));
+            left: calc(var(--sw-pad) - var(--sw-bd));
+            z-index: 2;
+            width: calc(var(--sw-h) - var(--sw-pad) * 2);
+            height: calc(var(--sw-h) - var(--sw-pad) * 2);
+            border-radius: 50%;
+            background:
+                radial-gradient(circle at 30% 22%,
+                    rgba(255, 255, 255, 1) 0%,
+                    rgba(255, 255, 255, 0.94) 9%,
+                    rgba(255, 255, 255, 0.52) 28%,
+                    rgba(255, 255, 255, 0.16) 50%,
+                    rgba(255, 255, 255, 0.34) 74%,
+                    rgba(255, 255, 255, 0.80) 100%),
+                linear-gradient(160deg, rgba(255, 255, 255, 0.80) 0%, rgba(226, 240, 255, 0.45) 58%, rgba(255, 255, 255, 0.75) 100%);
+            border: 0.5px solid rgba(255, 255, 255, 0.82);
+            box-shadow:
+                0 2px 5px rgba(3, 15, 35, 0.28),
+                inset 0 1px 1px rgba(255, 255, 255, 0.95),
+                inset 0 -2px 3px rgba(90, 130, 175, 0.22),
+                inset 0 0 0 0.5px rgba(255, 255, 255, 0.55);
+            transition: transform 0.45s cubic-bezier(0.34, 1.56, 0.64, 1);
+        }
+
+        .bg-toggle .mini-switch.active::after {
+            transform: translateX(calc(var(--sw-w) - var(--sw-h)));
+        }
+
+        .switch:focus-visible,
+        .bg-toggle .mini-switch:focus-visible {
+            outline: 2px solid rgba(10, 132, 255, 0.65);
+            outline-offset: 3px;
+        }
+
+        /* ============================================================
+           主按钮 / 胶囊选择按钮
+           ============================================================ */
+        .btn {
+            position: relative;
+            width: 100%;
+            padding: 16px;
+            margin-top: 8px;
+            font-family: inherit;
+            font-size: 17px;
+            font-weight: 700;
+            letter-spacing: 0.2px;
+            color: #ffffff;
+            cursor: pointer;
+            border-radius: 16px;
+            border: 1px solid rgba(255, 255, 255, 0.45);
+            -webkit-appearance: none;
+            appearance: none;
+            text-shadow: 0 1px 2px rgba(0, 40, 90, 0.35);
+            background:
+                linear-gradient(180deg,
+                    rgba(255, 255, 255, 0.78) 0%,
+                    rgba(255, 255, 255, 0.20) 16%,
+                    rgba(255, 255, 255, 0.02) 38%,
+                    rgba(0, 0, 0, 0.12) 100%),
+                linear-gradient(112deg,
+                    rgba(255, 255, 255, 0) 30%,
+                    rgba(255, 255, 255, 0.30) 44%,
+                    rgba(255, 255, 255, 0) 58%),
+                linear-gradient(180deg, #7ad8ff 0%, #2f9dff 40%, #0a72f0 74%, #0057cc 100%);
+            box-shadow:
+                0 10px 24px -10px rgba(10, 100, 220, 0.75),
+                0 2px 6px -2px rgba(9, 24, 46, 0.25),
+                inset 0 1px 0 rgba(255, 255, 255, 0.75),
+                inset 0 -3px 6px rgba(0, 40, 100, 0.35);
+            transition: transform 0.2s cubic-bezier(0.34, 1.4, 0.64, 1),
+                        box-shadow 0.25s ease, filter 0.25s ease;
+        }
+
+        .btn:hover { filter: brightness(1.06) saturate(1.05); }
+        .btn:active {
+            transform: scale(0.972) translateY(1px);
+            box-shadow:
+                0 4px 12px -8px rgba(10, 100, 220, 0.7),
+                inset 0 2px 8px rgba(0, 40, 100, 0.35),
+                inset 0 1px 0 rgba(255, 255, 255, 0.55);
+        }
+        .btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+
+        /* 胶囊选择按钮：未选中是清透玻璃，选中是注满绿色液体 */
+        .tls-mode-btn {
+            position: relative;
+            flex: 1 1 0;
+            min-width: 0;
+            padding: 11px 12px;
+            font-size: 14px;
+            font-weight: 600;
+            line-height: 1.2;
+            text-align: center;
+            white-space: nowrap;
+            color: var(--ink-soft);
+            border-radius: 16px;
+            cursor: pointer;
+            user-select: none;
+            -webkit-user-select: none;
+            border: 1px solid rgba(255, 255, 255, 0.80);
+            background:
+                linear-gradient(160deg,
+                    rgba(255, 255, 255, 0.26) 0%,
+                    rgba(255, 255, 255, 0.10) 55%,
+                    rgba(255, 255, 255, 0.20) 100%);
+            box-shadow:
+                0 4px 10px -4px rgba(9, 24, 46, 0.22),
+                inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+            transition: transform 0.22s cubic-bezier(0.34, 1.4, 0.64, 1),
+                        background 0.35s ease, box-shadow 0.35s ease,
+                        color 0.2s ease, border-color 0.3s ease;
+        }
+
+        .tls-mode-btn span { position: relative; z-index: 1; }
+
+        /* 玻璃表面：顶边反光 + 斜向光带 + 底边环境光，叠在填充色之上 */
+        .tls-mode-btn::after {
+            content: "";
+            position: absolute;
+            inset: 0;
+            z-index: 0;
+            border-radius: inherit;
+            pointer-events: none;
+            background:
+                linear-gradient(180deg,
+                    rgba(255, 255, 255, 0.55) 0%,
+                    rgba(255, 255, 255, 0.20) 10%,
+                    rgba(255, 255, 255, 0) 24%,
+                    rgba(255, 255, 255, 0) 74%,
+                    rgba(255, 255, 255, 0.18) 100%),
+                linear-gradient(108deg,
+                    rgba(255, 255, 255, 0) 30%,
+                    rgba(255, 255, 255, 0.26) 44%,
+                    rgba(255, 255, 255, 0) 58%);
+        }
+
+        @media (hover: hover) {
+            .tls-mode-btn:hover {
+                transform: translateY(-1px);
+                filter: brightness(1.05) saturate(1.05);
+            }
+        }
+
+        .tls-mode-btn.active {
+            color: #ffffff;
+            border-color: rgba(255, 255, 255, 0.82);
+            text-shadow: 0 1px 2px rgba(0, 70, 30, 0.42);
+            background:
+                linear-gradient(180deg,
+                    rgba(160, 255, 198, 0.92) 0%,
+                    rgba(90, 235, 150, 0.88) 16%,
+                    rgba(44, 208, 112, 0.86) 46%,
+                    rgba(16, 164, 78, 0.90) 78%,
+                    rgba(8, 110, 50, 0.94) 100%);
+            box-shadow:
+                0 10px 24px -8px rgba(20, 150, 70, 0.60),
+                0 2px 6px -2px rgba(9, 60, 30, 0.30),
+                inset 0 -5px 10px rgba(0, 70, 30, 0.38),
+                inset 0 0 0 1px rgba(255, 255, 255, 0.20);
+        }
+
+        .tls-mode-btn:active { transform: scale(0.965); }
+        .tls-mode-btn.active:active { transform: scale(0.965); }
+
+        /* 客户端按钮：一块块蓝绿色的小玻璃砖 */
+        .client-btn {
+            position: relative;
+            min-width: 0;
+            padding: 12px 14px;
+            font-family: inherit;
+            font-size: 14px;
+            font-weight: 600;
+            line-height: 1.2;
+            color: #075e8c;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            cursor: pointer;
+            -webkit-appearance: none;
+            appearance: none;
+            border-radius: 15px;
+            border: 1px solid rgba(255, 255, 255, 0.85);
+            background:
+                linear-gradient(108deg,
+                    rgba(255, 255, 255, 0) 30%,
+                    rgba(255, 255, 255, 0.24) 45%,
+                    rgba(255, 255, 255, 0) 58%),
+                linear-gradient(180deg,
+                    rgba(255, 255, 255, 0.92) 0%,
+                    rgba(255, 255, 255, 0.30) 16%,
+                    rgba(255, 255, 255, 0.10) 34%,
+                    rgba(255, 255, 255, 0.30) 100%),
+                linear-gradient(160deg, rgba(90, 200, 250, 0.28), rgba(52, 199, 89, 0.22));
+            box-shadow:
+                0 6px 14px -8px rgba(9, 70, 120, 0.45),
+                inset 0 1px 0 rgba(255, 255, 255, 1),
+                inset 0 -3px 6px rgba(120, 170, 200, 0.22);
+            transition: transform 0.2s cubic-bezier(0.34, 1.4, 0.64, 1),
+                        box-shadow 0.25s ease, background 0.25s ease;
+        }
+
+        @media (hover: hover) {
+            .client-btn:hover {
+                transform: translateY(-1px);
+                background:
+                    linear-gradient(180deg,
+                        rgba(255, 255, 255, 0.92) 0%,
+                        rgba(255, 255, 255, 0.38) 46%,
+                        rgba(255, 255, 255, 0.48) 100%),
+                    linear-gradient(160deg, rgba(90, 200, 250, 0.28), rgba(52, 199, 89, 0.22));
+                box-shadow:
+                    0 10px 20px -10px rgba(9, 70, 120, 0.55),
+                    inset 0 1px 0 rgba(255, 255, 255, 1);
+            }
+        }
+
+        .client-btn:active {
+            transform: scale(0.965);
+            box-shadow:
+                0 2px 6px -4px rgba(9, 70, 120, 0.4),
+                inset 0 2px 6px rgba(10, 90, 140, 0.20),
+                inset 0 1px 0 rgba(255, 255, 255, 0.8);
+        }
+
+        /* ===== 结果 / 订阅链接 / 节点数 ===== */
+        .result {
+            display: none;
+            margin-top: 20px;
+            padding: 16px;
+            font-size: 15px;
+            line-height: 1.5;
+            color: var(--ink);
+            word-break: break-all;
+            border-radius: 16px;
+            background: rgba(255, 255, 255, 0.46);
+            border: 1px solid rgba(255, 255, 255, 0.75);
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 1);
+        }
+        .result.show { display: block; }
+
+        /* 订阅链接：绿色水玻璃 */
+        .result-url {
+            display: none;
+            margin-top: 12px;
+            padding: 12px 14px;
+            font-size: 13px;
+            line-height: 1.5;
+            color: #0b6b3a;
+            word-break: break-all;
+            border-radius: 14px;
+            background:
+                linear-gradient(180deg,
+                    rgba(255, 255, 255, 0.66) 0%,
+                    rgba(210, 255, 228, 0.55) 55%,
+                    rgba(160, 240, 195, 0.48) 100%);
+            border: 1px solid rgba(255, 255, 255, 0.88);
+            box-shadow:
+                0 8px 18px -12px rgba(20, 120, 60, 0.55),
+                inset 0 1px 0 rgba(255, 255, 255, 1);
+        }
+
+        /* 节点数预览：蓝色水玻璃芯片 */
+        #nodeCountPreview {
+            display: none;
+            margin-top: 10px;
+            padding: 10px 14px;
+            font-size: 13px;
+            font-weight: 500;
+            line-height: 1.5;
+            color: #04509e;
+            border-radius: 14px;
+            background:
+                linear-gradient(180deg,
+                    rgba(255, 255, 255, 0.66) 0%,
+                    rgba(214, 236, 255, 0.55) 55%,
+                    rgba(190, 225, 255, 0.48) 100%);
+            border: 1px solid rgba(255, 255, 255, 0.88);
+            box-shadow:
+                0 8px 18px -14px rgba(10, 90, 180, 0.60),
+                inset 0 1px 0 rgba(255, 255, 255, 1);
+        }
+
+        .copy-btn {
+            width: 100%;
+            margin-top: 8px;
+            padding: 12px 16px;
+            font-family: inherit;
+            font-size: 15px;
+            font-weight: 600;
+            color: var(--accent-deep);
+            cursor: pointer;
+            border-radius: 14px;
+            border: 1px solid rgba(255, 255, 255, 0.88);
+            background:
+                linear-gradient(108deg,
+                    rgba(255, 255, 255, 0) 30%,
+                    rgba(255, 255, 255, 0.22) 45%,
+                    rgba(255, 255, 255, 0) 58%),
+                linear-gradient(180deg,
+                    rgba(255, 255, 255, 0.95) 0%,
+                    rgba(255, 255, 255, 0.30) 15%,
+                    rgba(255, 255, 255, 0.10) 34%,
+                    rgba(255, 255, 255, 0.36) 100%),
+                linear-gradient(180deg, rgba(10, 132, 255, 0.08), rgba(10, 132, 255, 0.20));
+            box-shadow:
+                0 8px 18px -14px rgba(10, 90, 180, 0.65),
+                inset 0 1px 0 rgba(255, 255, 255, 1),
+                inset 0 -3px 6px rgba(10, 90, 180, 0.10);
+            transition: transform 0.2s ease, background 0.25s ease, box-shadow 0.25s ease;
+        }
+        .copy-btn:active {
+            transform: scale(0.97);
+            box-shadow:
+                0 2px 8px -6px rgba(10, 90, 180, 0.5),
+                inset 0 2px 6px rgba(10, 90, 180, 0.16);
+        }
+
+        /* 二维码：白玻璃底座 */
+        #qrCodeContainer {
+            display: none;
+            margin-top: 14px;
+            text-align: center;
+        }
+        #qrCodeContainer > .qr-tip {
+            font-size: 13px;
+            color: var(--secondary-text);
+            margin-bottom: 8px;
+        }
+        #qrCode {
+            display: inline-block;
+            padding: 10px;
+            border-radius: 18px;
+            background: #ffffff;
+            box-shadow:
+                0 14px 30px -18px rgba(9, 24, 46, 0.55),
+                0 2px 6px -2px rgba(9, 24, 46, 0.15),
+                inset 0 0 0 1px rgba(255, 255, 255, 0.9);
+        }
+        #qrCodeContainer img {
+            display: block;
+            margin: 0 auto;
+        }
+
+        /* ===== 提示卡（暖色玻璃） ===== */
+        .hint-card {
+            margin: 16px 12px 4px;
+            padding: 16px 18px;
+            border-radius: 20px;
+            font-size: 13px;
+            line-height: 1.8;
+            color: #4a3410;
+            background:
+                linear-gradient(180deg,
+                    rgba(255, 255, 255, 0.66) 0%,
+                    rgba(255, 255, 255, 0.30) 55%,
+                    rgba(255, 246, 225, 0.46) 100%),
+                linear-gradient(160deg, rgba(255, 200, 110, 0.26), rgba(255, 160, 30, 0.16));
+            -webkit-backdrop-filter: blur(16px) saturate(170%);
+            backdrop-filter: blur(16px) saturate(170%);
+            border: 1px solid rgba(255, 205, 130, 0.75);
+            box-shadow:
+                0 16px 32px -22px rgba(190, 120, 0, 0.60),
+                inset 0 1px 0 rgba(255, 255, 255, 0.95),
+                inset 0 -14px 22px -20px rgba(255, 255, 255, 0.90);
+        }
+        .hint-card .hint-title {
+            margin-bottom: 6px;
+            font-size: 13.5px;
+            font-weight: 700;
+            color: #a24f00;
+        }
+        .hint-card code {
+            padding: 1px 6px;
+            border-radius: 7px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 12px;
+            color: #8a4b00;
+            background: rgba(255, 255, 255, 0.75);
+            border: 1px solid rgba(255, 200, 120, 0.70);
+        }
+
+        /* ===== 手机端 ===== */
+        @media (max-width: 768px) {
+            .header { padding: 32px 16px 24px; }
+            .header h1 { font-size: 28px; margin-bottom: 6px; }
+            .header p { font-size: 15px; line-height: 1.4; }
+
+            .card { padding: 20px; margin-bottom: 16px; border-radius: 24px; }
+            /* 手机上省一点合成开销：焦散层收小一圈、模糊半径也小一点（观感几乎一样） */
+            .card::after { inset: -25%; filter: blur(14px); }
+            .form-group { margin-bottom: 18px; }
+            .form-group input,
+            .form-group textarea { padding: 12px 14px; font-size: 16px; }
+
+            .list-item {
+                min-height: 46px;
+                padding: 12px 10px;
+                margin: 0 -10px;
+            }
+            .list-item-label { font-size: 16px; }
+
+            .btn { padding: 14px; font-size: 16px; min-height: 44px; }
+
+            .switch {
+                --sw-w: 50px;
+                --sw-h: 32px;
+                --sw-pad: 4px;
+            }
+
+            .tls-mode-btn { padding: 10px 10px; font-size: 13px; }
+            .client-btn { padding: 10px 12px; font-size: 13px; }
+
+            .bg-toggle {
+                top: env(safe-area-inset-top, 16px);
+                right: env(safe-area-inset-right, 16px);
+                padding: 7px 12px;
+                font-size: 12px;
+            }
+            .logout-toggle {
+                top: calc(env(safe-area-inset-top, 16px) + 46px);
+                right: env(safe-area-inset-right, 16px);
+            }
+        }
+
+        @media (max-width: 480px) {
+            .container { padding: 16px; }
+            .header { padding: 28px 12px 20px; }
+            .header h1 { font-size: 26px; }
+            .header p { font-size: 14px; }
+            .card { padding: 18px; border-radius: 22px; }
+            .client-btn { padding: 9px 10px; font-size: 12px; }
+            .tls-mode-btn { padding: 9px 8px; font-size: 12.5px; }
+            .hint-card { margin: 14px 6px 4px; padding: 14px 14px; }
+        }
+
+        @media (max-width: 768px) and (orientation: landscape) {
+            .header { padding: 24px 16px 16px; }
+            .header h1 { font-size: 24px; }
+            .card { padding: 16px; }
+        }
+
+        /* ===== 深色模式 ===== */
+        @media (prefers-color-scheme: dark) {
+            body {
+                background: linear-gradient(180deg, #05070b 0%, #0b1018 45%, #08120f 100%);
+            }
+            body::before {
+                background:
+                    radial-gradient(55% 42% at 10% 6%, rgba(30, 90, 160, 0.60), rgba(30, 90, 160, 0) 70%),
+                    radial-gradient(48% 38% at 94% 14%, rgba(20, 170, 120, 0.45), rgba(20, 170, 120, 0) 72%),
+                    radial-gradient(60% 46% at 46% 96%, rgba(80, 80, 210, 0.45), rgba(80, 80, 210, 0) 72%),
+                    radial-gradient(40% 30% at 72% 62%, rgba(40, 160, 200, 0.30), rgba(40, 160, 200, 0) 70%);
+            }
+
+            .header h1 {
+                text-shadow: 0 2px 20px rgba(0, 0, 0, 0.85), 0 1px 1px rgba(0, 0, 0, 0.9);
+            }
+            .header p { text-shadow: 0 1px 10px rgba(0, 0, 0, 0.9); }
+
+            .card {
+                /* 深水：越往下越深，水面还透一点光 */
+                background:
+                    linear-gradient(180deg,
+                        rgba(74, 98, 118, 0.58) 0%,
+                        rgba(36, 52, 66, 0.56) 16%,
+                        rgba(20, 34, 46, 0.56) 44%,
+                        rgba(14, 30, 42, 0.62) 74%,
+                        rgba(10, 42, 56, 0.68) 100%),
+                    linear-gradient(158deg,
+                        rgba(42, 82, 100, 0.34) 0%,
+                        rgba(26, 50, 68, 0.28) 34%,
+                        rgba(18, 34, 48, 0.26) 62%,
+                        rgba(22, 68, 88, 0.32) 100%);
+                -webkit-backdrop-filter: blur(24px) saturate(200%) brightness(0.94) contrast(1.05);
+                backdrop-filter: blur(24px) saturate(200%) brightness(0.94) contrast(1.05);
+                border-color: rgba(178, 234, 255, 0.22);
+                box-shadow:
+                    0 28px 56px -24px rgba(0, 0, 0, 0.85),
+                    0 16px 38px -22px rgba(30, 180, 220, 0.26),
+                    0 8px 20px -12px rgba(0, 0, 0, 0.6),
+                    inset 0 1px 1px rgba(206, 244, 255, 0.34),
+                    inset 0 -34px 44px -32px rgba(88, 200, 240, 0.30),
+                    inset 0 -12px 20px -16px rgba(28, 148, 190, 0.30),
+                    inset 1px 0 0 rgba(120, 220, 255, 0.20),
+                    inset -1px 0 0 rgba(200, 150, 255, 0.14),
+                    inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+            }
+
+            .card::before {
+                background:
+                    /* 深色下的液面亮线 */
+                    linear-gradient(180deg,
+                        rgba(200, 245, 255, 0.42) 0%,
+                        rgba(200, 245, 255, 0) 3px),
+                    /* 涟漪 */
+                    radial-gradient(125% 68% at 50% 120%,
+                        rgba(120, 220, 255, 0) 0 29%,
+                        rgba(140, 225, 255, 0.14) 30% 31.6%,
+                        rgba(120, 220, 255, 0) 33% 39.5%,
+                        rgba(120, 228, 255, 0.17) 40.5% 42.2%,
+                        rgba(120, 220, 255, 0) 44% 53%,
+                        rgba(120, 220, 255, 0.10) 54% 55.6%,
+                        rgba(120, 220, 255, 0) 58%),
+                    radial-gradient(120% 78% at 10% -12%,
+                        rgba(255, 255, 255, 0.26) 0%,
+                        rgba(255, 255, 255, 0.06) 34%,
+                        rgba(255, 255, 255, 0) 62%),
+                    radial-gradient(70% 46% at 92% -8%,
+                        rgba(150, 225, 255, 0.20) 0%,
+                        rgba(150, 225, 255, 0) 58%),
+                    linear-gradient(104deg,
+                        rgba(255, 255, 255, 0) 36%,
+                        rgba(190, 235, 255, 0.16) 45%,
+                        rgba(190, 235, 255, 0.03) 50%,
+                        rgba(255, 255, 255, 0) 60%),
+                    /* 水珠（深色下只剩萤火一样的亮点） */
+                    radial-gradient(circle at 86% 21%,
+                        rgba(240, 252, 255, 0.58) 0 2.4px,
+                        rgba(120, 195, 235, 0.20) 3.6px,
+                        rgba(255, 255, 255, 0) 5.8px),
+                    radial-gradient(circle at 82.2% 26.4%,
+                        rgba(235, 250, 255, 0.42) 0 1.2px,
+                        rgba(255, 255, 255, 0) 3px),
+                    radial-gradient(circle at 13.5% 87%,
+                        rgba(235, 250, 255, 0.46) 0 1.7px,
+                        rgba(120, 195, 235, 0.18) 2.8px,
+                        rgba(255, 255, 255, 0) 4px),
+                    linear-gradient(0deg,
+                        rgba(255, 255, 255, 0) 83%,
+                        rgba(140, 220, 255, 0.18) 100%);
+            }
+
+            .card::after {
+                opacity: 0.82;
+                filter: blur(18px);
+                background:
+                    radial-gradient(30% 24% at 26% 66%, rgba(60, 205, 255, 0.42), rgba(60, 205, 255, 0) 70%),
+                    radial-gradient(26% 20% at 70% 78%, rgba(60, 255, 180, 0.36), rgba(60, 255, 180, 0) 70%),
+                    radial-gradient(22% 17% at 56% 24%, rgba(120, 165, 255, 0.36), rgba(120, 165, 255, 0) 72%),
+                    radial-gradient(18% 14% at 40% 46%, rgba(150, 235, 255, 0.30), rgba(150, 235, 255, 0) 72%),
+                    radial-gradient(34% 26% at 84% 42%, rgba(80, 225, 255, 0.24), rgba(80, 225, 255, 0) 74%),
+                    radial-gradient(28% 22% at 12% 30%, rgba(90, 255, 210, 0.22), rgba(90, 255, 210, 0) 74%);
+            }
+
+            @media (hover: hover) {
+                .card:hover {
+                    background:
+                        linear-gradient(180deg,
+                            rgba(86, 112, 134, 0.62) 0%,
+                            rgba(42, 60, 76, 0.60) 16%,
+                            rgba(24, 40, 54, 0.60) 44%,
+                            rgba(16, 36, 50, 0.64) 74%,
+                            rgba(12, 50, 66, 0.70) 100%),
+                        linear-gradient(158deg,
+                            rgba(50, 96, 116, 0.38) 0%,
+                            rgba(30, 58, 78, 0.32) 34%,
+                            rgba(20, 40, 56, 0.28) 62%,
+                            rgba(26, 80, 102, 0.34) 100%);
+                    border-color: rgba(190, 240, 255, 0.30);
+                }
+            }
+
+            .card label,
+            .card .form-label,
+            .card .list-item-label { text-shadow: none; }
+
+            .form-group input,
+            .form-group textarea {
+                background:
+                    linear-gradient(180deg,
+                        rgba(72, 82, 98, 0.72) 0%,
+                        rgba(40, 47, 58, 0.68) 55%,
+                        rgba(52, 60, 74, 0.70) 100%);
+                border-color: rgba(255, 255, 255, 0.20);
+                color: var(--ink);
+                box-shadow:
+                    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+                    inset 0 9px 16px -14px rgba(0, 0, 0, 0.7),
+                    inset 0 -2px 4px rgba(255, 255, 255, 0.10),
+                    0 1px 2px rgba(0, 0, 0, 0.3);
+            }
+            .form-group input:focus,
+            .form-group textarea:focus {
+                background:
+                    linear-gradient(180deg,
+                        rgba(84, 96, 116, 0.80) 0%,
+                        rgba(46, 55, 68, 0.76) 55%,
+                        rgba(58, 68, 84, 0.78) 100%);
+                border-color: rgba(90, 200, 250, 0.60);
+                box-shadow:
+                    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+                    0 0 0 4px rgba(90, 200, 250, 0.16),
+                    0 8px 20px -14px rgba(90, 200, 250, 0.45);
+            }
+            .form-group input::placeholder,
+            .form-group textarea::placeholder { color: rgba(200, 210, 225, 0.55); }
+
+            .list-item { border-bottom-color: var(--hairline); }
+            @media (hover: hover) {
+                .list-item:hover {
+                    background: rgba(255, 255, 255, 0.07);
+                    box-shadow:
+                        inset 0 1px 0 rgba(255, 255, 255, 0.12),
+                        0 8px 18px -16px rgba(0, 0, 0, 0.8);
+                }
+            }
+            .list-item:active {
+                background: rgba(255, 255, 255, 0.11);
+                box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+            }
+
+            .switch,
+            .bg-toggle .mini-switch {
+                background:
+                    linear-gradient(180deg,
+                        rgba(160, 195, 235, 0.22) 0%,
+                        rgba(90, 120, 160, 0.10) 36%,
+                        rgba(120, 170, 220, 0.10) 74%,
+                        rgba(200, 230, 255, 0.16) 100%),
+                    linear-gradient(180deg, rgba(26, 33, 44, 0.92), rgba(14, 19, 27, 0.92));
+                border-color: rgba(255, 255, 255, 0.22);
+                box-shadow:
+                    inset 0 3px 6px rgba(0, 0, 0, 0.72),
+                    inset 0 -2px 4px rgba(180, 220, 255, 0.14),
+                    inset 0 0 0 1px rgba(255, 255, 255, 0.06),
+                    0 2px 5px rgba(0, 0, 0, 0.45);
+            }
+            .switch.active,
+            .bg-toggle .mini-switch.active {
+                border-color: rgba(255, 255, 255, 0.30);
+                box-shadow:
+                    inset 0 3px 6px rgba(0, 50, 20, 0.55),
+                    inset 0 -2px 4px rgba(255, 255, 255, 0.16),
+                    inset 0 0 0 1px rgba(255, 255, 255, 0.12),
+                    0 6px 18px -4px rgba(52, 199, 89, 0.50);
+            }
+            .switch::after,
+            .bg-toggle .mini-switch::after {
+                background:
+                    radial-gradient(circle at 30% 22%,
+                        rgba(255, 255, 255, 0.98) 0%,
+                        rgba(255, 255, 255, 0.88) 10%,
+                        rgba(255, 255, 255, 0.42) 30%,
+                        rgba(255, 255, 255, 0.10) 52%,
+                        rgba(255, 255, 255, 0.26) 76%,
+                        rgba(255, 255, 255, 0.72) 100%),
+                    linear-gradient(160deg, rgba(255, 255, 255, 0.62) 0%, rgba(180, 205, 232, 0.28) 60%, rgba(255, 255, 255, 0.55) 100%);
+                border: 0.5px solid rgba(255, 255, 255, 0.45);
+                box-shadow:
+                    0 2px 5px rgba(0, 0, 0, 0.65),
+                    inset 0 1px 1px rgba(255, 255, 255, 0.70),
+                    inset 0 -2px 3px rgba(40, 70, 110, 0.35),
+                    inset 0 0 0 0.5px rgba(255, 255, 255, 0.25);
+            }
+
+            .bg-toggle {
+                background:
+                    linear-gradient(180deg,
+                        rgba(255, 255, 255, 0.18) 0%,
+                        rgba(255, 255, 255, 0.05) 46%,
+                        rgba(255, 255, 255, 0.09) 100%),
+                    linear-gradient(160deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.02));
+                border-color: rgba(255, 255, 255, 0.22);
+                box-shadow:
+                    0 10px 24px -12px rgba(0, 0, 0, 0.85),
+                    0 2px 6px -2px rgba(0, 0, 0, 0.55),
+                    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+            }
+
+            .tls-mode-btn {
+                color: var(--ink-soft);
+                background:
+                    linear-gradient(180deg, rgba(30, 38, 50, 0.80), rgba(20, 26, 36, 0.80));
+                border-color: rgba(255, 255, 255, 0.20);
+                box-shadow:
+                    0 4px 10px -4px rgba(0, 0, 0, 0.65),
+                    inset 0 0 0 1px rgba(255, 255, 255, 0.10);
+            }
+            @media (hover: hover) {
+                .tls-mode-btn:hover {
+                    filter: brightness(1.10) saturate(1.05);
+                }
+            }
+            .tls-mode-btn.active {
+                color: #ffffff;
+                border-color: rgba(255, 255, 255, 0.26);
+                background:
+                    linear-gradient(180deg,
+                        rgba(120, 245, 170, 0.55) 0%,
+                        rgba(60, 215, 125, 0.55) 16%,
+                        rgba(28, 180, 92, 0.58) 46%,
+                        rgba(12, 130, 62, 0.62) 78%,
+                        rgba(6, 85, 40, 0.68) 100%);
+                box-shadow:
+                    0 10px 24px -10px rgba(20, 180, 80, 0.55),
+                    inset 0 -5px 10px rgba(0, 50, 20, 0.45),
+                    inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+            }
+
+            .client-btn {
+                color: #9fe8ff;
+                background:
+                    linear-gradient(180deg,
+                        rgba(255, 255, 255, 0.30) 0%,
+                        rgba(255, 255, 255, 0.08) 16%,
+                        rgba(255, 255, 255, 0.02) 36%,
+                        rgba(255, 255, 255, 0.10) 100%),
+                    linear-gradient(160deg, rgba(40, 130, 200, 0.30), rgba(30, 150, 120, 0.22));
+                border-color: rgba(255, 255, 255, 0.20);
+                box-shadow:
+                    0 6px 16px -10px rgba(0, 0, 0, 0.85),
+                    inset 0 1px 0 rgba(255, 255, 255, 0.30),
+                    inset 0 -3px 6px rgba(0, 0, 0, 0.30);
+            }
+
+            .result {
+                background: rgba(255, 255, 255, 0.06);
+                border-color: rgba(255, 255, 255, 0.12);
+                color: var(--ink);
+            }
+            .result-url {
+                color: #8ff0b7;
+                background:
+                    linear-gradient(180deg,
+                        rgba(255, 255, 255, 0.10) 0%,
+                        rgba(30, 140, 80, 0.26) 55%,
+                        rgba(16, 100, 55, 0.30) 100%);
+                border-color: rgba(255, 255, 255, 0.16);
+            }
+            #nodeCountPreview {
+                color: #9fd8ff;
+                background:
+                    linear-gradient(180deg,
+                        rgba(255, 255, 255, 0.10) 0%,
+                        rgba(30, 100, 180, 0.26) 55%,
+                        rgba(20, 70, 140, 0.30) 100%);
+                border-color: rgba(255, 255, 255, 0.16);
+            }
+            .copy-btn {
+                color: #9fd8ff;
+                background:
+                    linear-gradient(180deg,
+                        rgba(255, 255, 255, 0.16) 0%,
+                        rgba(255, 255, 255, 0.04) 48%,
+                        rgba(255, 255, 255, 0.07) 100%),
+                    linear-gradient(180deg, rgba(20, 90, 170, 0.35), rgba(12, 60, 120, 0.40));
+                border-color: rgba(255, 255, 255, 0.18);
+            }
+
+            .hint-card {
+                color: #e8d5b5;
+                background:
+                    linear-gradient(180deg,
+                        rgba(255, 255, 255, 0.10) 0%,
+                        rgba(255, 255, 255, 0.03) 55%,
+                        rgba(120, 80, 20, 0.18) 100%),
+                    linear-gradient(160deg, rgba(180, 120, 30, 0.22), rgba(140, 80, 10, 0.18));
+                border-color: rgba(255, 190, 90, 0.28);
+                box-shadow:
+                    0 16px 32px -22px rgba(0, 0, 0, 0.85),
+                    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+            }
+            .hint-card .hint-title { color: #ffc46b; }
+            .hint-card code {
+                color: #ffd79a;
+                background: rgba(255, 255, 255, 0.08);
+                border-color: rgba(255, 190, 90, 0.28);
+            }
+        }
+
+        /* 背景关闭：保留玻璃的高光与珠子，只把底材换成不透明，保证可读性 */
+        body.no-bg {
+            background: linear-gradient(180deg, #eef4fb 0%, #f8fbff 50%, #f0f7f4 100%);
+        }
+        body.no-bg::before { display: none; }
+        body.no-bg .card {
+            /* 没有照片可折射时，靠渐变本身做出水体（上浅下深） */
+            background:
+                linear-gradient(180deg,
+                    rgba(255, 255, 255, 0.98) 0%,
+                    rgba(243, 253, 255, 0.96) 18%,
+                    rgba(228, 247, 255, 0.95) 58%,
+                    rgba(212, 240, 255, 0.96) 100%),
+                linear-gradient(158deg,
+                    rgba(214, 248, 255, 0.60) 0%,
+                    rgba(178, 234, 255, 0.42) 36%,
+                    rgba(148, 224, 240, 0.36) 100%);
+            -webkit-backdrop-filter: none;
+            backdrop-filter: none;
+            border-color: rgba(255, 255, 255, 0.95);
+            box-shadow:
+                0 20px 44px -28px rgba(9, 24, 46, 0.35),
+                0 12px 28px -20px rgba(18, 118, 170, 0.26),
+                0 4px 12px -8px rgba(9, 24, 46, 0.18),
+                inset 0 1px 0 rgba(255, 255, 255, 1),
+                inset 0 -34px 44px -32px rgba(198, 240, 255, 0.95),
+                inset 0 -12px 20px -16px rgba(56, 168, 214, 0.22);
+        }
+        body.no-bg .card::before { opacity: 0.9; }
+        body.no-bg .card::after { opacity: 0.5; filter: blur(22px); }
+        body.no-bg .form-group input,
+        body.no-bg .form-group textarea {
+            background: #f6f9fd;
+            -webkit-backdrop-filter: none;
+            backdrop-filter: none;
+            border-color: rgba(0, 0, 0, 0.06);
+        }
+        body.no-bg .switch,
+        body.no-bg .bg-toggle .mini-switch {
+            background: linear-gradient(180deg, #ffffff, #e8eef6);
+            border-color: rgba(0, 0, 0, 0.10);
+            -webkit-backdrop-filter: none;
+            backdrop-filter: none;
+        }
+        body.no-bg .tls-mode-btn {
+            background: linear-gradient(180deg, #ffffff, #eef3f9);
+            border-color: rgba(0, 0, 0, 0.08);
+            -webkit-backdrop-filter: none;
+            backdrop-filter: none;
+        }
+        body.no-bg .tls-mode-btn.active {
+            background: linear-gradient(180deg, #6fe6a0 0%, #34c759 44%, #1fa54e 80%, #0d8b40 100%);
+            border-color: rgba(255, 255, 255, 0.65);
+        }
+        body.no-bg .client-btn {
+            background: linear-gradient(180deg, #ffffff, #eef7fb);
+            border-color: rgba(0, 0, 0, 0.07);
+            -webkit-backdrop-filter: none;
+            backdrop-filter: none;
+        }
+        body.no-bg .hint-card {
+            background: linear-gradient(180deg, #fffaf0, #fff1d8);
+            -webkit-backdrop-filter: none;
+            backdrop-filter: none;
+        }
+        body.no-bg .bg-toggle {
+            background: linear-gradient(180deg, #ffffff, #eef3f9);
+            border-color: rgba(0, 0, 0, 0.08);
+            -webkit-backdrop-filter: none;
+            backdrop-filter: none;
+        }
+
+        @media (prefers-color-scheme: dark) {
+            body.no-bg { background: linear-gradient(180deg, #05070b 0%, #0b1018 50%, #08120f 100%); }
+            body.no-bg .card {
+                /* 深色 + 无背景：一池深水 */
+                background:
+                    linear-gradient(180deg,
+                        rgba(30, 42, 56, 1) 0%,
+                        rgba(20, 30, 42, 1) 40%,
+                        rgba(11, 32, 44, 1) 100%),
+                    linear-gradient(158deg,
+                        rgba(34, 76, 96, 0.55) 0%,
+                        rgba(12, 36, 50, 0.55) 100%);
+                border-color: rgba(150, 220, 255, 0.16);
+                box-shadow:
+                    0 20px 44px -28px rgba(0, 0, 0, 0.8),
+                    0 12px 28px -20px rgba(30, 180, 220, 0.22),
+                    inset 0 1px 0 rgba(200, 240, 255, 0.22),
+                    inset 0 -34px 44px -32px rgba(88, 200, 240, 0.24);
+            }
+            body.no-bg .card::after { opacity: 0.62; }
+            body.no-bg .form-group input,
+            body.no-bg .form-group textarea {
+                background: #1b222c;
+                border-color: rgba(255, 255, 255, 0.10);
+            }
+            body.no-bg .switch,
+            body.no-bg .bg-toggle .mini-switch {
+                background: linear-gradient(180deg, #2a3441, #1c232d);
+                border-color: rgba(255, 255, 255, 0.12);
+            }
+            body.no-bg .tls-mode-btn {
+                background: linear-gradient(180deg, #232c38, #1a212a);
+                border-color: rgba(255, 255, 255, 0.10);
+            }
+            body.no-bg .client-btn {
+                background: linear-gradient(180deg, #1f3a44, #17292f);
+                border-color: rgba(255, 255, 255, 0.10);
+            }
+            body.no-bg .bg-toggle {
+                background: linear-gradient(180deg, #232c38, #1a212a);
+                border-color: rgba(255, 255, 255, 0.10);
+            }
+            body.no-bg .hint-card {
+                background: linear-gradient(180deg, #2a2114, #1d160c);
+                border-color: rgba(255, 190, 90, 0.22);
+            }
+        }
+
+        /* 触屏设备：卡片常驻满质感（没有 hover 也能看到水光） */
+        @media (hover: none) {
+            .card { transform: none; }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            body::before,
+            .card,
+            .card::before,
+            .card::after,
+            .switch,
+            .switch::before,
+            .switch::after,
+            .bg-toggle .mini-switch,
+            .bg-toggle .mini-switch::before,
+            .bg-toggle .mini-switch::after,
+            .tls-mode-btn,
+            .client-btn,
+            .btn,
+            .copy-btn,
+            .list-item {
+                animation: none !important;
+                transition: none !important;
+            }
+        }
+
+        /* 不支持 backdrop-filter 的浏览器：用不透明底材兜底（保留水体渐变） */
+        @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+            .card {
+                background:
+                    linear-gradient(180deg,
+                        #ffffff 0%,
+                        #f4fdff 20%,
+                        #e8f8ff 62%,
+                        #ddf0ff 100%),
+                    linear-gradient(158deg,
+                        rgba(206, 240, 255, 0.75) 0%,
+                        rgba(160, 222, 245, 0.55) 100%);
+            }
+            .card::after { opacity: 0.5; filter: blur(22px); }
+            .form-group input,
+            .form-group textarea {
+                background: rgba(255, 255, 255, 0.94);
+            }
+            .tls-mode-btn {
+                background: rgba(255, 255, 255, 0.85);
+            }
+            .switch {
+                background: #dfe7f0;
+            }
+            .hint-card {
+                background: #fff6e5;
+            }
+        }
+
+        @media print {
+            #bg-wall,
+            .bg-toggle { display: none !important; }
+            body {
+                background: #ffffff !important;
+                color: #000000 !important;
+            }
+            .card {
+                box-shadow: none !important;
+                border: 1px solid #cccccc !important;
+                background: #ffffff !important;
+                -webkit-backdrop-filter: none !important;
+                backdrop-filter: none !important;
+            }
+            .card::before,
+            .card::after { display: none !important; }
+        }
+
+        /* ===== 水波尾迹（跟随鼠标/手指的涟漪覆盖层） ===== */
+        #water-ripple {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 9998;          /* 在右上角胶囊(9999)下面，不挡按钮 */
+            display: block;
+            pointer-events: none;
+            -webkit-user-select: none;
+            user-select: none;
+        }
+        @media (prefers-reduced-motion: reduce) {
+            #water-ripple { display: none !important; }
+        }
+        @media print {
+            #water-ripple { display: none !important; }
+        }
+
+        /* ===== 水波尾迹（跟随鼠标/手指的涟漪覆盖层） ===== */
+        #water-ripple {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 9998;          /* 在右上角胶囊(9999)下面，不挡按钮 */
+            display: block;
+            pointer-events: none;
+            -webkit-user-select: none;
+            user-select: none;
+        }
+        @media (prefers-reduced-motion: reduce) {
+            #water-ripple { display: none !important; }
+        }
+        @media print {
+            #water-ripple { display: none !important; }
+        }

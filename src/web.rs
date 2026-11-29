@@ -1,0 +1,128 @@
+use crate::config::Config;
+use axum::{
+    body::Body,
+    http::{HeaderMap, HeaderValue, StatusCode, header},
+    response::{IntoResponse, Response},
+};
+
+const AUTH_CONTROLS: &str = r#"<div class="bg-toggle logout-toggle" id="logoutToggle" data-action="logout" data-args="[]">
+        <span>退出登录</span>
+    </div>"#;
+
+pub fn home_page(config: &Config, password_enabled: bool, csrf_token: &str) -> String {
+    include_str!("../assets/index.html")
+        .replace(
+            "__CONVERTER_URL__",
+            &escape_attribute(&config.converter_url),
+        )
+        .replace("__CSRF_TOKEN__", &escape_attribute(csrf_token))
+        .replace(
+            "__AUTH_CONTROLS__",
+            if password_enabled { AUTH_CONTROLS } else { "" },
+        )
+}
+
+pub fn login_page(csrf_token: &str, error: &str) -> String {
+    let error_block = if error.is_empty() {
+        String::new()
+    } else {
+        format!(
+            r#"<div class="err">{}</div>"#,
+            html_escape::encode_text(error)
+        )
+    };
+    include_str!("../assets/login.html")
+        .replace("__CSRF_TOKEN__", &escape_attribute(csrf_token))
+        .replace("__LOGIN_ERROR_BLOCK__", &error_block)
+}
+
+pub fn html_response(html: String, status: StatusCode) -> Response {
+    let mut response = (
+        status,
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        html,
+    )
+        .into_response();
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+pub fn static_response(
+    body: &'static str,
+    content_type: &'static str,
+    cache_control: &'static str,
+) -> Response {
+    let mut response =
+        (StatusCode::OK, [(header::CONTENT_TYPE, content_type)], body).into_response();
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static(cache_control),
+    );
+    response
+}
+
+pub fn qrcode_asset() -> Response {
+    static_response(
+        include_str!("../assets/qrcode.min.js"),
+        "application/javascript; charset=utf-8",
+        "public, max-age=86400",
+    )
+}
+
+pub async fn security_headers(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    for (name, value) in [
+        (
+            "content-security-policy",
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+        ),
+        ("x-content-type-options", "nosniff"),
+        ("x-frame-options", "DENY"),
+        ("referrer-policy", "no-referrer"),
+        (
+            "permissions-policy",
+            "geolocation=(), microphone=(), camera=()",
+        ),
+        ("cross-origin-opener-policy", "same-origin"),
+        ("cross-origin-resource-policy", "same-origin"),
+    ] {
+        if let Ok(value) = HeaderValue::from_str(value) {
+            headers.insert(name, value);
+        }
+    }
+    response
+}
+
+pub fn json_response(value: serde_json::Value) -> Response {
+    let mut response = (StatusCode::OK, axum::Json(value)).into_response();
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+pub fn empty_response() -> Response {
+    Response::new(Body::empty())
+}
+
+pub fn redirect(location: &str) -> Response {
+    let mut response = (StatusCode::SEE_OTHER, [(header::LOCATION, location)]).into_response();
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+pub fn header_text<'a>(headers: &'a HeaderMap, name: header::HeaderName) -> Option<&'a str> {
+    headers.get(name).and_then(|value| value.to_str().ok())
+}
+
+fn escape_attribute(value: &str) -> String {
+    html_escape::encode_double_quoted_attribute(value).into_owned()
+}

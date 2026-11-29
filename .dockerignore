@@ -1,0 +1,7 @@
+target/
+.git/
+.env
+*.log
+*.tar.gz
+dist/
+release/
