@@ -230,6 +230,7 @@ async fn logout(
     response
 }
 
+#[axum::debug_handler]
 async fn subscription(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -332,6 +333,7 @@ async fn test_optimize_api(
     })))
 }
 
+#[axum::debug_handler]
 async fn test_vps789(
     State(state): State<AppState>,
     headers: HeaderMap,

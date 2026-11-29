@@ -12,7 +12,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use tokio::sync::watch;
+use tokio::sync::{Mutex as AsyncMutex, watch};
 use tracing::warn;
 
 const VPS789_API: &str = "https://www.vps789.com/public/sum/cfIpApi";
@@ -99,19 +99,21 @@ pub struct Vps789Status {
 struct CacheInner {
     data: Option<Value>,
     fetched_at: Option<Instant>,
-    inflight: bool,
 }
 
 struct InflightGuard {
-    inner: Arc<Mutex<CacheInner>>,
+    inflight: Arc<Mutex<bool>>,
     changed: watch::Sender<u64>,
 }
 
 impl Drop for InflightGuard {
     fn drop(&mut self) {
-        let mut inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
-        inner.inflight = false;
-        drop(inner);
+        let mut inflight = self
+            .inflight
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        *inflight = false;
+        drop(inflight);
         let _ = self.changed.send_replace(1);
     }
 }
@@ -120,7 +122,8 @@ impl Drop for InflightGuard {
 pub struct Vps789Cache {
     config: Arc<Config>,
     fetcher: Fetcher,
-    inner: Arc<Mutex<CacheInner>>,
+    inner: AsyncMutex<CacheInner>,
+    inflight: Arc<Mutex<bool>>,
     changed: watch::Sender<u64>,
 }
 
@@ -129,11 +132,11 @@ impl Vps789Cache {
         Self {
             config,
             fetcher,
-            inner: Arc::new(Mutex::new(CacheInner {
+            inner: AsyncMutex::new(CacheInner {
                 data: None,
                 fetched_at: None,
-                inflight: false,
-            })),
+            }),
+            inflight: Arc::new(Mutex::new(false)),
             changed: watch::channel(0).0,
         }
     }
@@ -141,8 +144,8 @@ impl Vps789Cache {
     pub async fn load(&self, fresh: bool) -> Vps789Result {
         loop {
             let mut changed = self.changed.subscribe();
-            {
-                let mut inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
+            let should_refresh = {
+                let inner = self.inner.lock().await;
                 if !fresh && inner.data.is_some() {
                     if let Some(at) = inner.fetched_at {
                         if at.elapsed() < self.config.vps789_cache_ttl {
@@ -154,15 +157,23 @@ impl Vps789Cache {
                         }
                     }
                 }
-                if !inner.inflight {
-                    inner.inflight = true;
-                    let _guard = InflightGuard {
-                        inner: self.inner.clone(),
-                        changed: self.changed.clone(),
-                    };
-                    drop(inner);
-                    return self.refresh().await;
+                let mut inflight = self
+                    .inflight
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                if !*inflight {
+                    *inflight = true;
+                    true
+                } else {
+                    false
                 }
+            };
+            if should_refresh {
+                let _guard = InflightGuard {
+                    inflight: self.inflight.clone(),
+                    changed: self.changed.clone(),
+                };
+                return self.refresh().await;
             }
             let _ = changed.changed().await;
         }
@@ -241,13 +252,13 @@ impl Vps789Cache {
         }
 
         let (data, source) = if let Some(data) = live_data {
-            let mut inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
+            let mut inner = self.inner.lock().await;
             inner.data = Some(data.clone());
             inner.fetched_at = Some(Instant::now());
             drop(inner);
             (Some(data), "live")
         } else {
-            let inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
+            let inner = self.inner.lock().await;
             let data = inner.data.clone();
             drop(inner);
             let source = if data.is_some() {
@@ -266,7 +277,7 @@ impl Vps789Cache {
     }
 
     pub async fn status(&self) -> Vps789Status {
-        let inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
+        let inner = self.inner.lock().await;
         let (source, age_secs) = match (inner.data.is_some(), inner.fetched_at) {
             (true, Some(at)) => ("cache", Some(at.elapsed().as_secs())),
             (true, None) => ("stale-cache", None),
