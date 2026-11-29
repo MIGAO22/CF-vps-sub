@@ -13,6 +13,7 @@ RUN apt-get update \
     && useradd --system --uid 10001 --home-dir /var/lib/cf-vps-sub --shell /usr/sbin/nologin cf-vps-sub \
     && install -d -o cf-vps-sub -g cf-vps-sub /var/lib/cf-vps-sub
 COPY --from=builder /build/target/release/cf-vps-sub /usr/local/bin/cf-vps-sub
+COPY assets/qrcode.LICENSE /usr/share/doc/cf-vps-sub/qrcode.LICENSE
 USER cf-vps-sub
 ENV CF_SUB_HOST=0.0.0.0 CF_SUB_PORT=3000 RUST_LOG=info
 EXPOSE 3000

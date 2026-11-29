@@ -19,6 +19,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::json;
 use std::{collections::HashMap, net::SocketAddr, sync::Arc, time::Duration};
+use tower::limit::ConcurrencyLimitLayer;
 use tower_http::timeout::TimeoutLayer;
 
 #[derive(Clone)]
@@ -48,9 +49,9 @@ pub fn router(state: AppState) -> Router {
         .route("/mm-login", get(login_form).post(login))
         .route("/mm-logout", post(logout))
         .route("/api/status", get(status))
-        .route("/test-optimize-api", get(test_optimize_api))
-        .route("/test-vps789", get(test_vps789))
-        .route("/test-bestproxy", get(test_bestproxy))
+        .route("/test-optimize-api", post(test_optimize_api))
+        .route("/test-vps789", post(test_vps789))
+        .route("/test-bestproxy", post(test_bestproxy))
         .route(
             "/assets/app.css",
             get(|| async {
@@ -98,6 +99,7 @@ pub fn router(state: AppState) -> Router {
         .route("/{id}/sub", get(subscription))
         .fallback(not_found)
         .layer(DefaultBodyLimit::max(64 * 1024))
+        .layer(ConcurrencyLimitLayer::new(16))
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,
             Duration::from_secs(45),
@@ -181,26 +183,20 @@ async fn login(
             StatusCode::FORBIDDEN,
         );
     }
-    match state.auth.login_gate(&ip) {
-        LoginGate::Locked(retry) => {
-            return web::html_response(
-                web::login_page(
-                    &form.csrf_token,
-                    &format!("尝试次数过多，请在 {retry} 秒后重试"),
-                ),
-                StatusCode::TOO_MANY_REQUESTS,
-            );
-        }
-        LoginGate::Allowed => {}
+    if let Err(LoginGate::Locked(retry)) = state.auth.begin_login(&ip).await {
+        return web::html_response(
+            web::login_page(
+                &form.csrf_token,
+                &format!("尝试次数过多，请在 {retry} 秒后重试"),
+            ),
+            StatusCode::TOO_MANY_REQUESTS,
+        );
     }
     if !state.auth.verify_password(&form.password) {
-        let locked = state.auth.record_login_failure(&ip).await.is_some();
-        let (message, status) = if locked {
-            ("尝试次数过多，请稍后再试", StatusCode::TOO_MANY_REQUESTS)
-        } else {
-            ("密码错误，请重试", StatusCode::UNAUTHORIZED)
-        };
-        return web::html_response(web::login_page(&form.csrf_token, message), status);
+        return web::html_response(
+            web::login_page(&form.csrf_token, "密码错误，请重试"),
+            StatusCode::UNAUTHORIZED,
+        );
     }
     state.auth.record_login_success(&ip);
     let mut response = web::redirect("/");
@@ -210,14 +206,14 @@ async fn login(
 }
 
 #[derive(Debug, Deserialize)]
-struct LogoutForm {
+struct CsrfForm {
     csrf_token: String,
 }
 
 async fn logout(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Form(form): Form<LogoutForm>,
+    Form(form): Form<CsrfForm>,
 ) -> Response {
     if !state.config.password_enabled() {
         return AppError::not_found("登录未启用").into_response();
@@ -304,8 +300,10 @@ async fn test_optimize_api(
     State(state): State<AppState>,
     headers: HeaderMap,
     axum::extract::Query(params): axum::extract::Query<HashMap<String, String>>,
+    Form(form): Form<CsrfForm>,
 ) -> AppResult<Response> {
     require_admin(&state, &headers)?;
+    require_csrf(&state, &headers, &form)?;
     let url = params
         .get("url")
         .ok_or_else(|| AppError::bad_request("缺少 url 参数"))?;
@@ -334,8 +332,13 @@ async fn test_optimize_api(
     })))
 }
 
-async fn test_vps789(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Response> {
+async fn test_vps789(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Form(form): Form<CsrfForm>,
+) -> AppResult<Response> {
     require_admin(&state, &headers)?;
+    require_csrf(&state, &headers, &form)?;
     let result = state.sources.refresh_vps789().await;
     Ok(web::json_response(json!({
         "source": result.source,
@@ -344,8 +347,13 @@ async fn test_vps789(State(state): State<AppState>, headers: HeaderMap) -> AppRe
     })))
 }
 
-async fn test_bestproxy(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Response> {
+async fn test_bestproxy(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Form(form): Form<CsrfForm>,
+) -> AppResult<Response> {
     require_admin(&state, &headers)?;
+    require_csrf(&state, &headers, &form)?;
     Ok(web::json_response(
         json!({ "results": state.sources.probe_bestproxy().await }),
     ))
@@ -364,6 +372,16 @@ async fn not_found(uri: Uri) -> Response {
 fn require_admin(state: &AppState, headers: &HeaderMap) -> AppResult<()> {
     if !state.config.password_enabled() || !state.auth.is_authed(headers) {
         return Err(AppError::not_found("调试接口未启用"));
+    }
+    Ok(())
+}
+
+fn require_csrf(state: &AppState, headers: &HeaderMap, form: &CsrfForm) -> AppResult<()> {
+    if !state
+        .auth
+        .verify_csrf(&form.csrf_token, cookie_value(headers, CSRF_COOKIE))
+    {
+        return Err(AppError::forbidden("请求校验失败"));
     }
     Ok(())
 }

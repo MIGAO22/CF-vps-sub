@@ -448,7 +448,7 @@ impl Node {
                     .join("&");
                 format!(
                     "{scheme}://{}@{}:{}?{query}#{}",
-                    self.user,
+                    userinfo_encode(&self.user),
                     uri_address(&self.address),
                     self.port,
                     fragment_encode(&self.name)
@@ -734,6 +734,18 @@ fn uri_address(address: &str) -> String {
     }
 }
 
+fn userinfo_encode(value: &str) -> String {
+    let mut output = String::new();
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            output.push(byte as char);
+        } else {
+            output.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    output
+}
+
 fn form_encode(value: &str) -> String {
     let mut output = String::new();
     for byte in value.bytes() {
@@ -847,6 +859,28 @@ mod tests {
         let first = render(&generated.nodes, Target::Base64).unwrap().0;
         let second = render(&generated.nodes, Target::Base64).unwrap().0;
         assert_eq!(first, second);
+    }
+
+    #[test]
+    fn encodes_password_in_userinfo_and_keeps_vvhan_names_unique() {
+        let mut opts = options();
+        opts.user = "p@ss:word".into();
+        let sources = LoadedSources {
+            batches: vec![crate::sources::SourceBatch {
+                entries: vec![SourceEntry {
+                    ip: "1.1.1.1".into(),
+                    port: Some(443),
+                    name: Some("电信_1.1.1.1".into()),
+                    isp: None,
+                    colo: None,
+                }],
+                legacy: false,
+            }],
+            truncated: false,
+        };
+        let generated = generate(&opts, &sources, 100);
+        assert!(generated.nodes[0].uri().contains("p%40ss%3Aword@"));
+        assert_eq!(generated.nodes[0].name, "电信_1.1.1.1-443-WS-TLS");
     }
 
     #[test]

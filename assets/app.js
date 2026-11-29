@@ -869,7 +869,7 @@
 
             const currentUrl = new URL(window.location.href);
             const baseUrl = currentUrl.origin;
-            let subscriptionUrl = `${baseUrl}/${uuid}/sub?domain=${encodeURIComponent(domain)}&epd=${switches.switchDomain ? 'yes' : 'no'}&ipSources=${encodeURIComponent(ipSourcesParam)}&domainSources=${encodeURIComponent(domainSourcesParam)}`;
+            let subscriptionUrl = `${baseUrl}/${encodeURIComponent(uuid)}/sub?domain=${encodeURIComponent(domain)}&epd=${switches.switchDomain ? 'yes' : 'no'}&ipSources=${encodeURIComponent(ipSourcesParam)}&domainSources=${encodeURIComponent(domainSourcesParam)}`;
 
             // 添加协议选择
             if (switches.switchVL) subscriptionUrl += '&ev=yes';
@@ -952,11 +952,27 @@
                     });
                 }
             } else {
-                const encodedUrl = encodeURIComponent(subscriptionUrl);
                 // 使用自定义订阅转换地址（如果用户填写了的话）
                 const customConvertUrl = document.getElementById('customConvertUrl')?.value.trim();
                 const converterUrl = customConvertUrl || SUB_CONVERTER_URL;
-                finalUrl = converterUrl + '?target=' + clientType + '&url=' + encodedUrl + '&insert=false&emoji=true&list=false&xudp=false&udp=false&tfo=false&expand=true&scv=false&fdn=false&new_name=true';
+                if (!/^https?:\/\//i.test(converterUrl)) {
+                    alert('订阅转换地址必须以 http:// 或 https:// 开头');
+                    return;
+                }
+                const converter = new URL(converterUrl);
+                converter.searchParams.set('target', clientType);
+                converter.searchParams.set('url', subscriptionUrl);
+                converter.searchParams.set('insert', 'false');
+                converter.searchParams.set('emoji', 'true');
+                converter.searchParams.set('list', 'false');
+                converter.searchParams.set('xudp', 'false');
+                converter.searchParams.set('udp', 'false');
+                converter.searchParams.set('tfo', 'false');
+                converter.searchParams.set('expand', 'true');
+                converter.searchParams.set('scv', 'false');
+                converter.searchParams.set('fdn', 'false');
+                converter.searchParams.set('new_name', 'true');
+                finalUrl = converter.toString();
 
                 const urlElement = document.getElementById('clientSubscriptionUrl');
                 urlElement.textContent = finalUrl;

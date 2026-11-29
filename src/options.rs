@@ -312,12 +312,12 @@ impl Options {
 fn validate_user(user: &str) -> AppResult<()> {
     if user.is_empty()
         || user.len() > 128
-        || !user
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+        || user
+            .chars()
+            .any(|ch| ch.is_control() || ch.is_whitespace() || matches!(ch, '/' | '\\' | '?' | '#'))
     {
         return Err(AppError::bad_request(
-            "订阅 ID 只能包含字母、数字、点、横线和下划线，且不超过 128 字节",
+            "订阅 ID/密码不能包含空白、斜杠、问号或井号，且不超过 128 字节",
         ));
     }
     Ok(())
@@ -412,6 +412,18 @@ mod tests {
         assert_eq!(options.port_mode, PortMode::All);
         assert_eq!(options.transport, Transport::Grpc);
         assert_eq!(options.grpc_port_mode, "both");
+    }
+
+    #[test]
+    fn accepts_common_password_symbols() {
+        let options = Options::parse(
+            "domain=example.com",
+            "host".into(),
+            "p@ss:word".into(),
+            &config(),
+        )
+        .unwrap();
+        assert_eq!(options.user, "p@ss:word");
     }
 
     #[test]

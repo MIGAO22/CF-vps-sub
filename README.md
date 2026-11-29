@@ -10,7 +10,8 @@
 - 同一订阅 URL 生成确定性结果；多源并发抓取，但按固定来源顺序输出。
 - 管理页支持密码登录、HMAC 签名会话、CSRF、登录限流和安全 Cookie。
 - 自定义列表仅允许 HTTP(S) 公网地址，逐跳校验重定向，拒绝私网、链路本地和云元数据地址。
-- 响应体、来源条目和最终节点数量均可限制。
+- 响应体、来源条目和最终节点数量均可限制；旧版多 URL 文本最多抓取 4 个地址。
+- 全站并发上限为 16，超载时返回 503。
 
 ## 快速部署
 
@@ -66,9 +67,9 @@ Compose 默认只绑定到宿主机 `127.0.0.1`，便于配合反向代理。
 | GET | `/{id}/sub` | 生成订阅，`domain` 必填 |
 | GET | `/health` | 健康检查 |
 | GET | `/api/status` | 缓存和限制状态，需密码登录 |
-| GET | `/test-optimize-api?url=` | 抓取并解析自定义列表，需密码登录 |
-| GET | `/test-vps789` | 强制刷新 VPS789，需密码登录 |
-| GET | `/test-bestproxy` | 逐个探测 BestProxy 端点，需密码登录 |
+| POST | `/test-optimize-api?url=` | 抓取并解析自定义列表，需密码登录和 CSRF |
+| POST | `/test-vps789` | 强制刷新 VPS789，需密码登录和 CSRF |
+| POST | `/test-bestproxy` | 逐个探测 BestProxy 端点，需密码登录和 CSRF |
 
 未设置 `CF_SUB_PASSWORD` 时，调试接口返回 404。订阅接口默认公开；设置 `CF_SUB_REQUIRE_AUTH_SUB=true` 后，订阅也要求登录。
 
@@ -104,7 +105,7 @@ https://your-vps.example.com/{UUID}/sub?domain=your-worker.example.com
 | `piu` | 内置 GitHub 列表 | 旧版自定义列表地址或文本 |
 | `epi` / `egi` / `dkby` / `grpcTls` | 兼容参数 | 仅在旧版分支或对应新参数缺席时生效 |
 
-旧版订阅可显式使用 `ipSources=` 空值进入 `epi/egi/piu` 分支；服务端可用 `CF_SUB_ALLOW_LEGACY_SOURCES=false` 关闭。
+旧版订阅可显式使用 `ipSources=` 空值进入 `epi/egi/piu` 分支；服务端可用 `CF_SUB_ALLOW_LEGACY_SOURCES=false` 关闭。路径中的 UUID/Password 支持常见符号，生成链接时请进行 URL 百分号编码；服务端会拒绝空白、斜杠、问号和井号。
 
 输出示例：
 

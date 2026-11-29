@@ -192,6 +192,21 @@ async fn login_uses_matching_csrf_cookie_and_signed_session() {
     assert_eq!(status["version"], env!("CARGO_PKG_VERSION"));
 
     let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/test-vps789")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header(header::COOKIE, format!("cf_sub_session={session}"))
+                .body(Body::from("csrf_token=wrong"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+    let response = app
         .oneshot(
             Request::builder()
                 .uri("/test-vps789")

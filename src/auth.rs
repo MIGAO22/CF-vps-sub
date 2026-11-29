@@ -128,52 +128,43 @@ impl Auth {
         bool::from(form_digest.ct_eq(&cookie_digest))
     }
 
-    pub fn login_gate(&self, ip: &str) -> LoginGate {
+    pub async fn begin_login(&self, ip: &str) -> Result<(), LoginGate> {
         let now = Instant::now();
-        let mut entries = self
-            .limiter
-            .entries
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        if entries.len() > 10_000 {
-            entries.retain(|_, entry| entry.locked_until.is_some_and(|until| until > now));
-        }
-        let Some(entry) = entries.get_mut(ip) else {
-            return LoginGate::Allowed;
-        };
-        if let Some(until) = entry.locked_until {
-            if until > now {
-                return LoginGate::Locked((until - now).as_secs() + 1);
-            }
-            entry.locked_until = None;
-            entry.failures = 0;
-        }
-        LoginGate::Allowed
-    }
-
-    pub async fn record_login_failure(&self, ip: &str) -> Option<Duration> {
         let (delay, locked) = {
             let mut entries = self
                 .limiter
                 .entries
                 .lock()
                 .unwrap_or_else(|error| error.into_inner());
+            if entries.len() > 10_000 {
+                entries.retain(|_, entry| entry.locked_until.is_some_and(|until| until > now));
+            }
             let entry = entries.entry(ip.to_string()).or_default();
+            if let Some(until) = entry.locked_until {
+                if until > now {
+                    return Err(LoginGate::Locked((until - now).as_secs() + 1));
+                }
+                entry.locked_until = None;
+                entry.failures = 0;
+            }
             entry.failures = entry.failures.saturating_add(1);
             let delay =
                 (entry.failures >= self.config.login_delay_after).then_some(Duration::from_secs(1));
-            if entry.failures >= self.config.max_login_attempts {
-                entry.locked_until = Some(Instant::now() + self.config.login_lockout);
+            let locked = entry.failures >= self.config.max_login_attempts;
+            if locked {
+                entry.locked_until = Some(now + self.config.login_lockout);
                 entry.failures = 0;
-                (delay, true)
-            } else {
-                (delay, false)
             }
+            (delay, locked)
         };
         if let Some(delay) = delay {
             tokio::time::sleep(delay).await;
         }
-        locked.then_some(self.config.login_lockout)
+        if locked {
+            Err(LoginGate::Locked(self.config.login_lockout.as_secs()))
+        } else {
+            Ok(())
+        }
     }
 
     pub fn record_login_success(&self, ip: &str) {
@@ -332,11 +323,16 @@ mod tests {
         let auth = Auth::new(config(1));
         let mut locked = false;
         for _ in 0..5 {
-            locked = auth.record_login_failure("127.0.0.1").await.is_some();
+            if let Err(LoginGate::Locked(_)) = auth.begin_login("127.0.0.1").await {
+                locked = true;
+            }
         }
         assert!(locked);
-        assert!(matches!(auth.login_gate("127.0.0.1"), LoginGate::Locked(_)));
+        assert!(matches!(
+            auth.begin_login("127.0.0.1").await,
+            Err(LoginGate::Locked(_))
+        ));
         auth.record_login_success("127.0.0.1");
-        assert!(matches!(auth.login_gate("127.0.0.1"), LoginGate::Allowed));
+        assert!(auth.begin_login("127.0.0.1").await.is_ok());
     }
 }

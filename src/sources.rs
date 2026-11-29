@@ -9,10 +9,10 @@ use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
     net::IpAddr,
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use tokio::sync::{Mutex, watch};
+use tokio::sync::watch;
 use tracing::warn;
 
 const VPS789_API: &str = "https://www.vps789.com/public/sum/cfIpApi";
@@ -21,6 +21,7 @@ const BESTPROXY_ENDPOINTS: [&str; 3] = [
     "https://raw.githubusercontent.com/ymyuuu/IPDB/main/BestProxy/bestproxy%26country.txt",
     "https://raw.githubusercontent.com/ymyuuu/IPDB/main/BestProxy/bestproxy.txt",
 ];
+const MAX_LEGACY_URLS: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SourceEntry {
@@ -101,11 +102,25 @@ struct CacheInner {
     inflight: bool,
 }
 
+struct InflightGuard {
+    inner: Arc<Mutex<CacheInner>>,
+    changed: watch::Sender<u64>,
+}
+
+impl Drop for InflightGuard {
+    fn drop(&mut self) {
+        let mut inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
+        inner.inflight = false;
+        drop(inner);
+        let _ = self.changed.send_replace(1);
+    }
+}
+
 #[derive(Debug)]
 pub struct Vps789Cache {
     config: Arc<Config>,
     fetcher: Fetcher,
-    inner: Mutex<CacheInner>,
+    inner: Arc<Mutex<CacheInner>>,
     changed: watch::Sender<u64>,
 }
 
@@ -114,11 +129,11 @@ impl Vps789Cache {
         Self {
             config,
             fetcher,
-            inner: Mutex::new(CacheInner {
+            inner: Arc::new(Mutex::new(CacheInner {
                 data: None,
                 fetched_at: None,
                 inflight: false,
-            }),
+            })),
             changed: watch::channel(0).0,
         }
     }
@@ -127,7 +142,7 @@ impl Vps789Cache {
         loop {
             let mut changed = self.changed.subscribe();
             {
-                let mut inner = self.inner.lock().await;
+                let mut inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
                 if !fresh && inner.data.is_some() {
                     if let Some(at) = inner.fetched_at {
                         if at.elapsed() < self.config.vps789_cache_ttl {
@@ -141,6 +156,10 @@ impl Vps789Cache {
                 }
                 if !inner.inflight {
                     inner.inflight = true;
+                    let _guard = InflightGuard {
+                        inner: self.inner.clone(),
+                        changed: self.changed.clone(),
+                    };
                     drop(inner);
                     return self.refresh().await;
                 }
@@ -222,19 +241,15 @@ impl Vps789Cache {
         }
 
         let (data, source) = if let Some(data) = live_data {
-            let mut inner = self.inner.lock().await;
+            let mut inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
             inner.data = Some(data.clone());
             inner.fetched_at = Some(Instant::now());
-            inner.inflight = false;
             drop(inner);
-            let _ = self.changed.send_replace(1);
             (Some(data), "live")
         } else {
-            let mut inner = self.inner.lock().await;
+            let inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
             let data = inner.data.clone();
-            inner.inflight = false;
             drop(inner);
-            let _ = self.changed.send_replace(1);
             let source = if data.is_some() {
                 "stale-cache"
             } else {
@@ -251,7 +266,7 @@ impl Vps789Cache {
     }
 
     pub async fn status(&self) -> Vps789Status {
-        let inner = self.inner.lock().await;
+        let inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
         let (source, age_secs) = match (inner.data.is_some(), inner.fetched_at) {
             (true, Some(at)) => ("cache", Some(at.elapsed().as_secs())),
             (true, None) => ("stale-cache", None),
@@ -415,7 +430,6 @@ impl Sources {
                 };
                 let mut entry = SourceEntry::new(ip.clone());
                 entry.port = Some(443);
-                entry.isp = Some(isp.to_string());
                 entry.name = Some(format!("{isp}_{ip}"));
                 entries.push(entry);
                 if entries.len() >= self.config.max_source_entries {
@@ -567,10 +581,27 @@ impl Sources {
                 }
             }
             let mut entries = parse_address_lines(&lines);
-            for url in urls {
-                entries.extend(self.load_address_url(&url, 443).await?);
-            }
             entries.truncate(self.config.max_source_entries);
+            if urls.len() > MAX_LEGACY_URLS {
+                warn!(
+                    count = urls.len(),
+                    limit = MAX_LEGACY_URLS,
+                    "旧版 IP 源 URL 过多，已截断"
+                );
+            }
+            for url in urls.into_iter().take(MAX_LEGACY_URLS) {
+                let remaining = self.config.max_source_entries.saturating_sub(entries.len());
+                if remaining == 0 {
+                    break;
+                }
+                match self.load_address_url(&url, 443).await {
+                    Ok(mut list) => {
+                        list.truncate(remaining);
+                        entries.extend(list);
+                    }
+                    Err(error) => warn!(%error, "旧版 IP 源抓取失败"),
+                }
+            }
             return Ok(entries);
         }
         self.load_default(Some(value)).await
