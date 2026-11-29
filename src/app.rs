@@ -6,7 +6,7 @@ use crate::{
     fetch::{Fetcher, decode_text},
     options::Options,
     sources::{Sources, parse_address_text},
-    subscription, update, web,
+    subscription, web,
 };
 use axum::{
     Router,

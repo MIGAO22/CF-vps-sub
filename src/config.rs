@@ -110,10 +110,10 @@ impl Config {
 
         let converter_url = env_value("CF_SUB_CONVERTER_URL")?
             .unwrap_or_else(|| "https://url.v1.mk/sub".to_string());
-        let credentials_file = env_value("CF_SUB_CREDENTIALS_FILE")
+        let credentials_file = env_value("CF_SUB_CREDENTIALS_FILE")?
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("/var/lib/cf-vps-sub/credentials.json"));
-        let public_domain = env_value("CF_SUB_DOMAIN");
+        let public_domain = env_value("CF_SUB_DOMAIN")?;
         validate_http_url(&converter_url, "CF_SUB_CONVERTER_URL")?;
         let dynamic_api =
             env_value("CF_SUB_DYNAMIC_API")?.unwrap_or_else(|| DEFAULT_DYNAMIC_API.to_string());
