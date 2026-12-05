@@ -30,7 +30,7 @@ pub const IP_SOURCES: &[SourceInfo] = &[
     },
     SourceInfo {
         key: "dynamic",
-        label: "Uouin 动态优选",
+        label: "Uouin 动态优选(需密钥)",
         url: None,
     },
     SourceInfo {

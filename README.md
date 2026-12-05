@@ -38,7 +38,7 @@
 | `jiechaocc` | JieChao | [ipapi.txt](https://raw.githubusercontent.com/JieChaoCC/cf-ip-auto/refs/heads/main/data/ipapi.txt) |
 | `ahang39` | Ahang | [all.txt](https://raw.githubusercontent.com/ahang39/router/refs/heads/main/all.txt) |
 
-默认仍只启用 `vvhan,hostmonit,dynamic`，可在设置页或 `CF_SUB_DEFAULT_IP_SOURCES` 中调整。多源抓取最多并发 8 个，结果按来源目录顺序输出。
+默认只启用 `vvhan,hostmonit,bestproxy`。`dynamic` 依赖 Uouin 开放接口密钥，未配置 `CF_SUB_DYNAMIC_TOKEN`/`CF_SUB_DYNAMIC_SECRET` 时必定失败，因此不再默认勾选。多源抓取最多并发 8 个，结果按来源目录顺序输出。
 
 ## 快速部署
 
@@ -165,9 +165,9 @@ https://your-vps.example.com/{UUID}/sub?domain=your-worker.example.com
 | `domain` | 必填 | 节点 TLS SNI、WS Host、XHTTP Host |
 | `epd` | `yes` | 优选域名节点；仅显式 `no` 关闭 |
 | `domainSources` | `default,community,official` | 优选域名分组 |
-| `ipSources` | `vvhan,hostmonit,dynamic` | `default,vvhan,hostmonit,bestproxy,dynamic` |
+| `ipSources` | `vvhan,hostmonit,bestproxy` | 见上方「IP 优选来源」表的 20 个 key |
 | `ev` / `et` / `mess` | `yes` / `no` / `no` | VLESS / Trojan / VMess；全关时回退 VLESS |
-| `tlsMode` | `std` | `std` 单端口、`all` 全端口、`sel` 按加密方式选择 |
+| `tlsMode` | `std` | `std` 单端口、`all` 全端口、`sel` 按加密方式选择；列表里未标注端口的 IP 按此展开，已带端口的条目沿用源端口 |
 | `tlsEnc` | `yes` | `std/sel` 下仅加密端口还是仅明文端口 |
 | `ex` / `eg` | `no` / `no` | XHTTP / gRPC；gRPC 优先，都不开则 WebSocket |
 | `path` | `/` | WS/XHTTP 路径 |

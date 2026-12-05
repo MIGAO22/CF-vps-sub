@@ -91,7 +91,7 @@ impl Config {
         let base_path = normalize_base_path(&env_value("CF_SUB_BASE_PATH")?.unwrap_or_default())?;
         let default_ip_sources = normalize_source_list(
             &env_value("CF_SUB_DEFAULT_IP_SOURCES")?
-                .unwrap_or_else(|| "vvhan,hostmonit,dynamic".to_string()),
+                .unwrap_or_else(|| "vvhan,hostmonit,bestproxy".to_string()),
             &IP_SOURCES
                 .iter()
                 .map(|source| source.key)

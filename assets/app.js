@@ -254,7 +254,7 @@
         function applyDefaultSources() {
             var ipMeta = document.querySelector('meta[name="default-ip-sources"]');
             var domainMeta = document.querySelector('meta[name="default-domain-sources"]');
-            var ipSelected = new Set((ipMeta ? ipMeta.content : 'vvhan,hostmonit,dynamic').split(',').map(function (item) { return item.trim(); }));
+            var ipSelected = new Set((ipMeta ? ipMeta.content : 'vvhan,hostmonit,bestproxy').split(',').map(function (item) { return item.trim(); }));
             var domainSelected = new Set((domainMeta ? domainMeta.content : 'default,community,official').split(',').map(function (item) { return item.trim(); }));
             document.querySelectorAll('[data-source]').forEach(function (button) {
                 var key = button.getAttribute('data-source');
@@ -472,7 +472,7 @@
             const urlParams = new URLSearchParams(window.location.search);
             const ipSourcesParam = urlParams.get('ipSources');
             const ipMeta = document.querySelector('meta[name="default-ip-sources"]');
-            let selectedSources = (ipMeta ? ipMeta.content : 'vvhan,hostmonit,dynamic').split(',').map(s => s.trim());
+            let selectedSources = (ipMeta ? ipMeta.content : 'vvhan,hostmonit,bestproxy').split(',').map(s => s.trim());
             if (ipSourcesParam) {
                 selectedSources = ipSourcesParam.split(',').map(s => s.trim());
             }
@@ -878,17 +878,20 @@
                 if (hasOfficial) domainCount += 10;      // 大型站点组
                 estimatedIps += domainCount;
             }
-            // 动态IP：根据运营商选择估算
             const ipSources = getSelectedIPSources();
-            let ispCount = (ispMobile ? 1 : 0) + (ispUnicom ? 1 : 0) + (ispTelecom ? 1 : 0);
-            if (ipSources.includes('vvhan') || ipSources.includes('hostmonit') || ipSources.includes('dynamic')) {
-                estimatedIps += ispCount * 3; // 每个运营商约3个IP
-                if (ipv6Enabled) estimatedIps += 3;
+            const SOURCE_IP_ESTIMATE = {
+                default: 3, vvhan: 15, hostmonit: 20, bestproxy: 110, dynamic: 0,
+                wetest: 17, uouin: 40, xinyitang3: 18, tiancheng: 72, s5gy: 109,
+                gslege: 4, junzhen: 12, svip: 15, loveztm: 3, ymyuuu: 10,
+                yuanxiawan: 15, cmliu: 34, joname1: 99, jiechaocc: 6, ahang39: 10
+            };
+            ipSources.forEach(function (key) {
+                estimatedIps += SOURCE_IP_ESTIMATE[key] || 0;
+            });
+            if (ipSources.includes('dynamic') && (ipv4Enabled || ipv6Enabled)) {
+                estimatedIps += ((ispMobile ? 1 : 0) + (ispUnicom ? 1 : 0) + (ispTelecom ? 1 : 0)) * 10
+                    + (ipv6Enabled ? 10 : 0);
             }
-            // GitHub优选：估算10-20个
-            if (ipSources.includes('default')) estimatedIps += 15;
-            // 反代IP池：条数随源刷新浮动（数十条）
-            if (ipSources.includes('bestproxy')) estimatedIps += 50;
 
             // gRPC模式下，传输协议只算1个（替换WS）
             let effectiveTransport = transportCount;
@@ -903,7 +906,11 @@
             const preview = document.getElementById('nodeCountPreview');
             if (preview) {
                 preview.style.display = 'block';
-                preview.textContent = '预计生成节点数：约 ' + totalCount + ' 个（基于当前配置估算，实际数量可能因IP源返回结果而有所不同）';
+                let text = '预计生成节点数：约 ' + totalCount + ' 个（基于当前配置估算，实际数量可能因IP源返回结果而有所不同）';
+                if (totalCount > 400) {
+                    text += '；节点偏多，部分订阅转换后端会超时或拒绝，建议减少 IP 源或改用标准端口模式';
+                }
+                preview.textContent = text;
             }
 
             return totalCount;

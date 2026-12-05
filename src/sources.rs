@@ -414,12 +414,9 @@ impl Sources {
         let mut seen = HashSet::new();
         let mut entries = Vec::new();
         for line in text.lines() {
-            let Some(mut entry) = parse_address_line(line) else {
+            let Some(entry) = parse_address_line(line) else {
                 continue;
             };
-            if entry.port.is_none() {
-                entry.port = Some(443);
-            }
             let key = (entry.ip.clone(), entry.port);
             if seen.insert(key) {
                 entries.push(entry);
@@ -437,7 +434,7 @@ impl Sources {
         url: &str,
     ) -> Result<Vec<SourceEntry>, FetchError> {
         let text = self.fetcher.success_text(url).await?;
-        let mut entries = parse_ip_list_text(&text, 443);
+        let mut entries = parse_ip_list_text(&text);
         for entry in &mut entries {
             if entry.name.is_none() {
                 entry.name = Some(format!("{label}_{}", entry.ip));
@@ -859,18 +856,15 @@ pub fn parse_address_text(text: &str, default_port: u16) -> Vec<SourceEntry> {
     entries
 }
 
-pub fn parse_ip_list_text(text: &str, default_port: u16) -> Vec<SourceEntry> {
+pub fn parse_ip_list_text(text: &str) -> Vec<SourceEntry> {
     let mut seen = HashSet::new();
     let mut entries = Vec::new();
     for line in text.lines() {
-        let Some(mut entry) = parse_address_line(line) else {
+        let Some(entry) = parse_address_line(line) else {
             continue;
         };
         if entry.ip.parse::<IpAddr>().is_err() {
             continue;
-        }
-        if entry.port.is_none() {
-            entry.port = Some(default_port);
         }
         let key = (entry.ip.clone(), entry.port);
         if seen.insert(key) {
@@ -996,12 +990,11 @@ mod tests {
     fn ip_list_parser_skips_metadata_domains_and_duplicates() {
         let entries = parse_ip_list_text(
             "ipv4.list.updated.at#Upd20261129\n104.18.35.20:2083#Canada\n172.64.155.243:8443#Japan\n104.18.35.20:2083#duplicate\n2606:4700:4700::1111\n",
-            443,
         );
         assert_eq!(entries.len(), 3);
         assert_eq!(entries[0].port, Some(2083));
         assert_eq!(entries[2].ip, "2606:4700:4700::1111");
-        assert_eq!(entries[2].port, Some(443));
+        assert_eq!(entries[2].port, None);
     }
 
     #[test]

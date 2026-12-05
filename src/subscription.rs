@@ -348,10 +348,19 @@ fn node_base_name(entry: &SourceEntry) -> String {
         .isp
         .clone()
         .unwrap_or_else(|| entry.name.clone().unwrap_or_else(|| entry.ip.clone()));
-    let base = raw
+    let mut base = raw
         .chars()
         .map(|ch| if ch.is_whitespace() { '_' } else { ch })
         .collect::<String>();
+    let has_colo = entry
+        .colo
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|value| !value.is_empty());
+    // 来源备注不含 IP 时同批 IP 会重名，Clash 重名会让整份配置失效
+    if !has_colo && !base.contains(&entry.ip) {
+        base = format!("{base}_{}", entry.ip);
+    }
     match entry
         .colo
         .as_deref()
