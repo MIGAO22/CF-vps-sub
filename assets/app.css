@@ -459,23 +459,36 @@
         }
 
         .form-group select {
-            width: 100%;
-            padding: 14px 16px;
-            font-family: inherit;
-            font-size: 17px;
-            color: var(--ink);
-            border-radius: 15px;
-            outline: none;
-            background: rgba(255, 255, 255, 0.08);
-            border: 1px solid rgba(255, 255, 255, 0.16);
+            padding-right: 40px;
+            cursor: pointer;
         }
 
         .form-group select option {
             color: #10131a;
         }
 
+        /* 下拉箭头自己画，避免和输入框的凸面玻璃背景冲突 */
+        .select-wrap {
+            position: relative;
+        }
+
+        .select-wrap::after {
+            content: "";
+            position: absolute;
+            right: 18px;
+            top: 50%;
+            width: 8px;
+            height: 8px;
+            margin-top: -6px;
+            border-right: 2px solid rgba(90, 105, 125, 0.85);
+            border-bottom: 2px solid rgba(90, 105, 125, 0.85);
+            transform: rotate(45deg);
+            pointer-events: none;
+        }
+
         .form-group input,
-        .form-group textarea {
+        .form-group textarea,
+        .form-group select {
             width: 100%;
             padding: 14px 16px;
             font-family: inherit;
@@ -503,7 +516,8 @@
         }
 
         .form-group input:focus,
-        .form-group textarea:focus {
+        .form-group textarea:focus,
+        .form-group select:focus {
             background:
                 linear-gradient(180deg,
                     rgba(255, 255, 255, 0.88) 0%,

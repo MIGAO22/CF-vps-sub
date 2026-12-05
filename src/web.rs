@@ -65,9 +65,9 @@ pub fn home_page(config: &Config, password_enabled: bool, csrf_token: &str) -> S
             "__TEMPLATE_OPTIONS__",
             &escape_attribute(
                 &serde_json::to_string(
-                    &crate::templates::keys()
+                    &crate::templates::options()
                         .into_iter()
-                        .map(|key| serde_json::json!({ "key": key }))
+                        .map(|(key, shown)| serde_json::json!({ "key": key, "label": shown }))
                         .collect::<Vec<_>>(),
                 )
                 .unwrap_or_else(|_| "[]".to_string()),

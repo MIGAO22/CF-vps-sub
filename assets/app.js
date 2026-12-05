@@ -261,8 +261,15 @@
                 list.forEach(function (item) {
                     const option = document.createElement('option');
                     option.value = item.key;
-                    option.textContent = item.key;
+                    option.textContent = item.label || item.key;
                     select.appendChild(option);
+                });
+                try {
+                    const saved = localStorage.getItem(id);
+                    if (saved && list.some(function (i) { return i.key === saved; })) select.value = saved;
+                } catch (error) {}
+                select.addEventListener('change', function () {
+                    try { localStorage.setItem(id, select.value); } catch (error) {}
                 });
             });
         }

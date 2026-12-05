@@ -55,6 +55,58 @@ fn lookup(key: &str) -> AppResult<&'static Template> {
         .ok_or_else(|| AppError::bad_request("订阅模板不存在"))
 }
 
+/// 面向用户的中文名；分组数与规则数由目录实算，不写死。
+const LABELS: &[(&str, &str)] = &[
+    ("ACL4SSR", "标准版"),
+    ("ACL4SSR_AdblockPlus", "标准版 · 加强去广告"),
+    ("ACL4SSR_Mini", "精简版"),
+    ("ACL4SSR_Mini_Fallback", "精简版 · 故障转移"),
+    ("ACL4SSR_Mini_MultiMode", "精简版 · 多模式"),
+    ("ACL4SSR_Online", "在线规则版"),
+    ("ACL4SSR_Online_AdblockPlus", "在线规则 · 加强去广告"),
+    ("ACL4SSR_Online_Mini", "在线规则 · 精简版"),
+    ("ACL4SSR_Online_Mini_AdblockPlus", "在线精简 · 加强去广告"),
+    ("ACL4SSR_Online_Mini_Ai", "在线精简 · AI 分流"),
+    ("ACL4SSR_Online_Mini_Fallback", "在线精简 · 故障转移"),
+    ("ACL4SSR_Online_Mini_MultiCountry", "在线精简 · 多国分组"),
+    ("ACL4SSR_Online_Mini_MultiMode", "在线精简 · 多模式"),
+    ("ACL4SSR_Online_MultiCountry", "在线规则 · 多国分组"),
+    ("ACL4SSR_Online_NoReject", "在线规则 · 不去广告"),
+    ("ACL4SSR_Online_Full", "全量分组版"),
+    ("ACL4SSR_Online_Full_AdblockPlus", "全量分组 · 加强去广告"),
+    ("ACL4SSR_Online_Full_Google", "全量分组 · Google 优化"),
+    ("ACL4SSR_Online_Full_MultiMode", "全量分组 · 多模式"),
+    ("ACL4SSR_Online_Full_Netflix", "全量分组 · Netflix 解锁"),
+];
+
+pub fn label(key: &str) -> &'static str {
+    LABELS
+        .iter()
+        .find(|(name, _)| *name == key)
+        .map(|(_, shown)| *shown)
+        .unwrap_or(key)
+}
+
+/// 供页面下拉框使用：中文名 + 实际分组/规则数量。
+pub fn options() -> Vec<(String, String)> {
+    catalog()
+        .templates
+        .iter()
+        .map(|t| {
+            let remote = t.rules.iter().filter(|r| r.p.is_some()).count();
+            (
+                t.key.clone(),
+                format!(
+                    "{} · {} 个分组 / {} 条分流",
+                    label(&t.key),
+                    t.groups.len(),
+                    remote + t.rules.iter().filter(|r| r.l.is_some()).count()
+                ),
+            )
+        })
+        .collect()
+}
+
 pub fn exists(key: &str) -> bool {
     catalog().templates.iter().any(|t| t.key == key)
 }
@@ -349,6 +401,22 @@ pub fn render_loon(key: &str, sub_url: &str) -> AppResult<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn options_carry_chinese_labels_and_real_counts() {
+        let list = options();
+        assert_eq!(list.len(), 20);
+        let full = list
+            .iter()
+            .find(|(k, _)| k == "ACL4SSR_Online_Full")
+            .unwrap();
+        assert!(full.1.contains("全量分组版"), full.1.clone());
+        assert!(full.1.contains(" 个分组 / "), full.1.clone());
+        assert!(
+            list.iter().all(|(_, shown)| !shown.contains("ACL4SSR_")),
+            "不应把原始文件名交给用户"
+        );
+    }
 
     #[test]
     fn catalog_exposes_twenty_verified_templates() {
