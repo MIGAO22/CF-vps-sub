@@ -269,7 +269,9 @@
         }
 
         // 服务端已实现原生输出的客户端类型；不在表里的类型只有打开第三方转换才可用
-        const NATIVE_TARGETS = { clash: 'clash', surge: 'surge', quanx: 'quanx' };
+        const NATIVE_TARGETS = {
+            clash: 'clash', surge: 'surge', quanx: 'quanx', 'sing-box': 'sing-box'
+        };
 
         function applyDefaultSources() {
             var ipMeta = document.querySelector('meta[name="default-ip-sources"]');

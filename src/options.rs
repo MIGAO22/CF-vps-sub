@@ -76,6 +76,7 @@ pub enum Target {
     Clash,
     Surge,
     Quantumult,
+    SingBox,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -341,6 +342,7 @@ impl Options {
             "clash" | "clashr" => Target::Clash,
             "surge" | "surge2" | "surge3" | "surge4" => Target::Surge,
             "quantumult" | "quanx" => Target::Quantumult,
+            "sing-box" | "singbox" => Target::SingBox,
             _ => Target::Base64,
         };
         let ech = if ech_enabled {

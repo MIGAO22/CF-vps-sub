@@ -5,6 +5,7 @@ use crate::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use serde::Serialize;
+use serde_json::{Value as JsonValue, json};
 use serde_yaml::{Mapping, Value as YamlValue};
 use std::collections::HashSet;
 
@@ -511,7 +512,100 @@ pub fn render(nodes: &[Node], target: Target) -> AppResult<(String, &'static str
         )),
         Target::Clash => Ok((render_clash(nodes)?, "text/yaml; charset=utf-8")),
         Target::Surge => Ok((render_surge(nodes), "text/plain; charset=utf-8")),
+        Target::SingBox => Ok((render_singbox(nodes)?, "application/json; charset=utf-8")),
     }
+}
+
+fn singbox_outbound(node: &Node, tag: &str) -> AppResult<JsonValue> {
+    let transport = match node.transport {
+        Transport::Ws => json!({"type": "ws", "path": node.path, "headers": {"Host": node.domain}}),
+        Transport::Grpc => {
+            if node.grpc_mode == "multi" {
+                return Err(crate::error::AppError::bad_request(
+                    "sing-box 1.13 起移除了 gRPC multi-mode，请把 gRPC 模式改为 gun 后再生成 sing-box 订阅",
+                ));
+            }
+            json!({"type": "grpc", "service_name": node.grpc_service_name})
+        }
+        Transport::Xhttp => {
+            return Err(crate::error::AppError::bad_request(
+                "sing-box 不支持 XHTTP 传输，请改用 WebSocket 或 gRPC 后再生成 sing-box 订阅",
+            ));
+        }
+    };
+    let mut tls = json!({ "enabled": node.tls });
+    if node.tls {
+        tls["server_name"] = json!(node.domain);
+        tls["utls"] = json!({"enabled": true, "fingerprint": "chrome"});
+        if let Some(ech_domain) = node
+            .ech
+            .as_deref()
+            .and_then(|value| value.split_once('+'))
+            .map(|(domain, _)| domain)
+        {
+            tls["ech"] = json!({"enabled": true, "query_server_name": ech_domain});
+        }
+    }
+    let mut outbound = json!({
+        "type": protocol_name(node.protocol),
+        "tag": tag,
+        "server": node.address,
+        "server_port": node.port,
+    });
+    match node.protocol {
+        Protocol::Vless => outbound["uuid"] = json!(node.user),
+        Protocol::Trojan => outbound["password"] = json!(node.user),
+        Protocol::Vmess => {
+            outbound["uuid"] = json!(node.user);
+            outbound["security"] = json!("auto");
+            outbound["alter_id"] = json!(0);
+        }
+    }
+    outbound["tls"] = tls;
+    outbound["transport"] = transport;
+    Ok(outbound)
+}
+
+fn render_singbox(nodes: &[Node]) -> AppResult<String> {
+    let names = unique_names(nodes.iter().map(|node| node.name.as_str()));
+    let mut proxies = Vec::new();
+    for (node, name) in nodes.iter().zip(&names) {
+        proxies.push(singbox_outbound(node, &name)?);
+    }
+    let members: Vec<JsonValue> = names.into_iter().map(JsonValue::String).collect();
+    let mut selector = members.clone();
+    selector.push(json!("AUTO"));
+    selector.push(json!("DIRECT"));
+    selector.push(json!("REJECT"));
+    let mut outbounds = vec![
+        json!({"type": "selector", "tag": "PROXY", "outbounds": selector}),
+        json!({
+            "type": "urltest",
+            "tag": "AUTO",
+            "outbounds": members,
+            "url": "https://www.gstatic.com/generate_204",
+            "interval": "3m",
+            "tolerance": 50
+        }),
+    ];
+    outbounds.extend(proxies);
+    outbounds.push(json!({"type": "direct", "tag": "DIRECT"}));
+    outbounds.push(json!({"type": "block", "tag": "REJECT"}));
+    let config = json!({
+        "log": {"level": "info"},
+        "inbounds": [{
+            "type": "mixed",
+            "tag": "mixed-in",
+            "listen": "127.0.0.1",
+            "listen_port": 2080
+        }],
+        "outbounds": outbounds,
+        "route": {
+            "rules": [{"action": "sniff"}, {"protocol": "dns", "action": "hijack-dns"}],
+            "final": "PROXY"
+        }
+    });
+    serde_json::to_string_pretty(&config).map_err(crate::error::AppError::internal)
 }
 
 fn render_clash(nodes: &[Node]) -> AppResult<String> {
@@ -979,5 +1073,57 @@ mod tests {
         );
         assert_eq!(generated.nodes[0].name, "所有节点获取失败");
         assert_eq!(generated.nodes[0].address, "127.0.0.1");
+    }
+
+    fn singbox_node(transport: Transport) -> Node {
+        Node {
+            protocol: Protocol::Vless,
+            name: "节点一".into(),
+            address: "104.18.1.1".into(),
+            port: 443,
+            user: "uuid-1".into(),
+            transport,
+            tls: true,
+            domain: "worker.example.com".into(),
+            path: "/kawakawa".into(),
+            grpc_service_name: "grpc-service".into(),
+            grpc_mode: "gun".into(),
+            ech: None,
+            vless_version: "20240405".into(),
+        }
+    }
+
+    #[test]
+    fn singbox_renders_selector_urltest_and_transports() {
+        let mut grpc = singbox_node(Transport::Grpc);
+        grpc.name = "节点二".into();
+        let value: serde_json::Value =
+            serde_json::from_str(&render_singbox(&[singbox_node(Transport::Ws), grpc]).unwrap())
+                .unwrap();
+        let outbounds = value["outbounds"].as_array().unwrap();
+        assert_eq!(outbounds[0]["type"], "selector");
+        assert_eq!(outbounds[0]["tag"], "PROXY");
+        assert_eq!(outbounds[1]["type"], "urltest");
+        assert_eq!(outbounds[2]["transport"]["type"], "ws");
+        assert_eq!(
+            outbounds[2]["transport"]["headers"]["Host"],
+            "worker.example.com"
+        );
+        assert_eq!(outbounds[2]["tls"]["server_name"], "worker.example.com");
+        assert_eq!(outbounds[3]["transport"]["type"], "grpc");
+        assert_eq!(outbounds[3]["transport"]["service_name"], "grpc-service");
+        assert_eq!(outbounds[outbounds.len() - 2]["type"], "direct");
+        assert_eq!(outbounds[outbounds.len() - 1]["type"], "block");
+        assert_eq!(value["route"]["final"], "PROXY");
+    }
+
+    #[test]
+    fn singbox_rejects_transports_it_cannot_express() {
+        let error = render_singbox(&[singbox_node(Transport::Xhttp)]).unwrap_err();
+        assert!(format!("{error:?}").contains("XHTTP"));
+        let mut multi = singbox_node(Transport::Grpc);
+        multi.grpc_mode = "multi".into();
+        let error = render_singbox(&[multi]).unwrap_err();
+        assert!(format!("{error:?}").contains("multi"));
     }
 }
