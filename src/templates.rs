@@ -79,12 +79,12 @@ const LABELS: &[(&str, &str)] = &[
     ("ACL4SSR_Online_Full_Netflix", "全量分组 · Netflix 解锁"),
 ];
 
-pub fn label(key: &str) -> &'static str {
+pub fn label(key: &str) -> String {
     LABELS
         .iter()
         .find(|(name, _)| *name == key)
-        .map(|(_, shown)| *shown)
-        .unwrap_or(key)
+        .map(|(_, shown)| (*shown).to_string())
+        .unwrap_or_else(|| key.to_string())
 }
 
 /// 供页面下拉框使用：中文名 + 实际分组/规则数量。
@@ -410,8 +410,8 @@ mod tests {
             .iter()
             .find(|(k, _)| k == "ACL4SSR_Online_Full")
             .unwrap();
-        assert!(full.1.contains("全量分组版"), full.1.clone());
-        assert!(full.1.contains(" 个分组 / "), full.1.clone());
+        assert!(full.1.contains("全量分组版"), "{}", full.1);
+        assert!(full.1.contains(" 个分组 / "), "{}", full.1);
         assert!(
             list.iter().all(|(_, shown)| !shown.contains("ACL4SSR_")),
             "不应把原始文件名交给用户"
