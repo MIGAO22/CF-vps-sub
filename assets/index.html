@@ -12,6 +12,7 @@
     <meta name="default-domain-sources" content="__DEFAULT_DOMAIN_SOURCES__">
     <meta name="ip-source-options" content="__IP_SOURCE_OPTIONS__">
     <meta name="password-enabled" content="__PASSWORD_ENABLED__">
+    <meta name="obfuscate-sub" content="__OBFUSCATE_ENABLED__">
     <title>CF VPS 订阅</title>
     <link rel="stylesheet" href="assets/app.css">
 </head>
@@ -216,6 +217,19 @@
 
         <div class="page" id="settingsPage" role="tabpanel" aria-labelledby="settingsTab" hidden>
             <div class="card settings-card">
+                <div class="settings-section">
+                    <h2 class="section-title">订阅混淆</h2>
+                    <div class="list-item" data-action="toggleSwitch" data-args="[&quot;switchObfuscate&quot;]">
+                        <div>
+                            <div class="list-item-label">链接参数混淆</div>
+                            <div class="list-item-description">开启后生成的链接形如 <code>/sub?s=&lt;编码串&gt;</code>，域名、路径、IP 来源不再明文出现在链接、浏览器历史和转换后端的日志里</div>
+                        </div>
+                        <div class="switch" id="switchObfuscate"></div>
+                    </div>
+                    <p class="settings-help">节点内容仍是标准 Base64，v2rayN、Clash、Stash、Shadowrocket 等客户端照常导入；之前保存的明文参数链接继续有效。此项只改变链接写法，替代方案是给服务套上 HTTPS（菜单 14 或复用现有 nginx）。</p>
+                    <div class="settings-row"><span>服务端默认</span><strong>__OBFUSCATE_SUB__</strong></div>
+                </div>
+
                 <div class="settings-section">
                     <h2 class="section-title">版本与更新</h2>
                     <div class="settings-row"><span>当前版本</span><strong>__VERSION__</strong></div>

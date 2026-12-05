@@ -4,7 +4,7 @@ use crate::{
     config::Config,
     error::{AppError, AppResult},
     fetch::{Fetcher, decode_text},
-    options::Options,
+    options::{Options, expand_obfuscated_query},
     sources::{Sources, parse_address_text},
     subscription, web,
 };
@@ -267,12 +267,8 @@ async fn subscription(
         return Err(AppError::unauthorized());
     }
     let worker_domain = request_domain(&headers)?;
-    let options = Options::parse(
-        uri.query().unwrap_or_default(),
-        worker_domain,
-        id,
-        &state.config,
-    )?;
+    let query = expand_obfuscated_query(uri.query().unwrap_or_default())?;
+    let options = Options::parse(&query, worker_domain, id, &state.config)?;
     let sources = state.sources.load(&options).await;
     let generated = subscription::generate(&options, &sources, state.config.max_nodes);
     if generated.truncated {

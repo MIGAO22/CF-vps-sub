@@ -62,6 +62,22 @@ pub fn home_page(config: &Config, password_enabled: bool, csrf_token: &str) -> S
             },
         )
         .replace(
+            "__OBFUSCATE_ENABLED__",
+            if config.obfuscate_subscription {
+                "true"
+            } else {
+                "false"
+            },
+        )
+        .replace(
+            "__OBFUSCATE_SUB__",
+            if config.obfuscate_subscription {
+                "开启"
+            } else {
+                "关闭"
+            },
+        )
+        .replace(
             "__AUTH_CONTROLS__",
             if password_enabled { AUTH_CONTROLS } else { "" },
         )

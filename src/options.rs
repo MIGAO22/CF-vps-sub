@@ -2,7 +2,56 @@ use crate::{
     config::Config,
     error::{AppError, AppResult},
 };
+use base64::{
+    Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD,
+    engine::general_purpose::URL_SAFE_NO_PAD as BASE64_URL,
+};
 use std::collections::HashMap;
+
+const MAX_OBFUSCATED_QUERY: usize = 4_096;
+
+/// 把 `?s=<base64url>` 还原成普通查询串。只解一层，内层的 `s` 会被丢掉，
+/// 避免自引用链接被无限展开。
+pub fn expand_obfuscated_query(raw: &str) -> AppResult<String> {
+    let mut plain = Vec::new();
+    let mut token: Option<&str> = None;
+    for pair in raw.split('&') {
+        if let Some(value) = pair.strip_prefix("s=") {
+            token = Some(value);
+        } else if !pair.is_empty() {
+            plain.push(pair.to_string());
+        }
+    }
+    let Some(token) = token else {
+        return Ok(raw.to_string());
+    };
+    if token.len() > MAX_OBFUSCATED_QUERY {
+        return Err(AppError::bad_request("混淆参数串过长"));
+    }
+    let decoded = BASE64_URL
+        .decode(token)
+        .or_else(|_| BASE64_STANDARD.decode(token.trim_end_matches('=')))
+        .map_err(|_| AppError::bad_request("混淆参数解码失败"))?;
+    let text = String::from_utf8(decoded).map_err(|_| AppError::bad_request("混淆参数编码无效"))?;
+    if text.len() > MAX_OBFUSCATED_QUERY {
+        return Err(AppError::bad_request("混淆参数过长"));
+    }
+    if text
+        .chars()
+        .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
+    {
+        return Err(AppError::bad_request("混淆参数含非法字符"));
+    }
+    let mut hidden = Vec::new();
+    for pair in text.split('&') {
+        if pair.is_empty() || pair.split('=').next() == Some("s") {
+            continue;
+        }
+        hidden.push(pair.to_string());
+    }
+    plain.extend(hidden);
+    Ok(plain.join("&"))
+}
 
 pub const DEFAULT_IP_URL: &str =
     "https://raw.githubusercontent.com/qwer-search/bestip/refs/heads/main/kejilandbestip.txt";
@@ -424,6 +473,7 @@ mod tests {
             session_ttl: Default::default(),
             cookie_secure: false,
             require_auth_sub: false,
+            obfuscate_subscription: true,
             trust_proxy: false,
             allow_legacy_sources: true,
             base_path: String::new(),
@@ -529,6 +579,39 @@ mod tests {
                 &config()
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn expands_obfuscated_query_and_keeps_plain_params() {
+        let inner = "domain=example.com&path=%2Fkawakawa&ipSources=vvhan%2Chostmonit";
+        let token = BASE64_URL.encode(inner);
+        assert_eq!(
+            expand_obfuscated_query(&format!("s={token}")).unwrap(),
+            inner
+        );
+        assert_eq!(
+            expand_obfuscated_query("target=clash").unwrap(),
+            "target=clash"
+        );
+        let merged = expand_obfuscated_query(&format!("epd=no&s={token}")).unwrap();
+        assert_eq!(
+            merged,
+            "epd=no&domain=example.com&path=%2Fkawakawa&ipSources=vvhan%2Chostmonit"
+        );
+    }
+
+    #[test]
+    fn obfuscated_query_rejects_recursion_and_garbage() {
+        let nested =
+            BASE64_URL.encode(format!("s={}&domain=example.com", BASE64_URL.encode("a=1")));
+        let expanded = expand_obfuscated_query(&format!("s={nested}")).unwrap();
+        assert!(!expanded.contains('s'));
+        assert_eq!(expanded, "domain=example.com");
+        assert!(expand_obfuscated_query("s=!!!not-base64!!!").is_err());
+        assert!(
+            expand_obfuscated_query(&format!("s={}", "A".repeat(MAX_OBFUSCATED_QUERY + 4)))
+                .is_err()
         );
     }
 }

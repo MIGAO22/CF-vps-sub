@@ -251,6 +251,17 @@
             document.body.removeChild(textarea);
         }
 
+        function syncObfuscateSwitch() {
+            const meta = document.querySelector('meta[name="obfuscate-sub"]');
+            let enabled = !meta || meta.content !== 'false';
+            let stored = null;
+            try { stored = localStorage.getItem('cfSubObfuscate'); } catch (error) {}
+            if (stored === '1' || stored === '0') enabled = stored === '1';
+            switches.switchObfuscate = enabled;
+            const el = document.getElementById('switchObfuscate');
+            if (el) el.classList.toggle('active', enabled);
+        }
+
         function applyDefaultSources() {
             var ipMeta = document.querySelector('meta[name="default-ip-sources"]');
             var domainMeta = document.querySelector('meta[name="default-domain-sources"]');
@@ -276,6 +287,7 @@
         window.addEventListener('load', function () {
             renderSourceOptions();
             applyDefaultSources();
+            syncObfuscateSwitch();
             let savedPage = 'home';
             try { savedPage = localStorage.getItem('cfSubPage') || 'home'; } catch (error) {}
             showPage(savedPage, false);
@@ -318,6 +330,7 @@
             switchXHTTP: true,
             switchWS: false,
             switchGRPC: false,
+            switchObfuscate: true,
             // grpcPortMode 已移至 switches 外部作为字符串状态变量(见下方注释)
         };
 
@@ -619,6 +632,9 @@
             const switchEl = document.getElementById(id);
             switches[id] = !switches[id];
             switchEl.classList.toggle('active');
+            if (id === 'switchObfuscate') {
+                try { localStorage.setItem('cfSubObfuscate', switches.switchObfuscate ? '1' : '0'); } catch (error) {}
+            }
             if (id === 'switchDomain') {
                 const domainSrcGroup = document.getElementById('domainSourceGroup');
                 if (domainSrcGroup) domainSrcGroup.style.display = switches.switchDomain ? 'block' : 'none';
@@ -940,6 +956,19 @@
             });
         }
 
+        function toBase64Url(text) {
+            const bytes = new TextEncoder().encode(text);
+            let binary = '';
+            bytes.forEach(function (byte) { binary += String.fromCharCode(byte); });
+            return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+        }
+
+        function obfuscateSubscriptionUrl(url) {
+            const index = url.indexOf('?');
+            if (index === -1) return url;
+            return url.slice(0, index + 1) + 's=' + toBase64Url(url.slice(index + 1));
+        }
+
         function generateClientLink(clientType, clientName) {
             const domain = document.getElementById('domain').value.trim();
             const uuid = document.getElementById('uuid').value.trim();
@@ -1020,6 +1049,10 @@
             // 添加自定义路径
             if (customPath && customPath !== '/') {
                 subscriptionUrl += `&path=${encodeURIComponent(customPath)}`;
+            }
+
+            if (switches.switchObfuscate) {
+                subscriptionUrl = obfuscateSubscriptionUrl(subscriptionUrl);
             }
 
             let finalUrl = subscriptionUrl;

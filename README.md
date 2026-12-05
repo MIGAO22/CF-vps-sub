@@ -88,6 +88,7 @@ sudo c
 
 设置页提供：
 
+- **订阅混淆**（第一项，默认开启）：生成的链接收拢成 `/sub?s=<base64url>`，`domain`、`path`、`ipSources` 等参数不再明文出现在链接、浏览器历史和转换后端的访问日志里。节点正文仍是标准 Base64，v2rayN/Clash/Stash/Shadowrocket 等客户端无感知；关闭开关后，已经发出去的 `s=` 链接仍然可用。
 - 当前版本、最新 Release 检查和更新指引；实际更新仍通过 `sudo c` 的 12 号选项执行，网页不会直接修改系统文件。
 - 登录密码修改；保存后会话密钥会轮换，旧会话立即失效，新密码保存在 `/var/lib/cf-vps-sub/credentials.json`，重启后继续生效。
 - 服务端口、访问路径、默认 IP/域名来源、转换地址、SSL、安全 Cookie 与订阅鉴权状态；这些配置通过 `sudo c` 对应选项修改。
@@ -160,6 +161,12 @@ Compose 默认将宿主机的 `6699` 映射到容器内的 `3000`，并且只绑
 https://your-vps.example.com/{UUID}/sub?domain=your-worker.example.com
 ```
 
+开启订阅混淆后，同一份订阅写成不透明参数串，服务端 base64url 解码后按下面的参数表处理（只解一层，内层的 `s` 会被丢弃）：
+
+```text
+https://your-vps.example.com/{UUID}/sub?s=ZG9tYWluPXlvdXItd29ya2VyLmV4YW1wbGUuY29t
+```
+
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
 | `domain` | 必填 | 节点 TLS SNI、WS Host、XHTTP Host |
@@ -206,6 +213,7 @@ curl 'https://your-vps.example.com/11111111-2222-3333-4444-555555555555/sub?doma
 - `CF_SUB_SESSION_TTL_HOURS`：登录有效期，默认 12 小时。
 - `CF_SUB_COOKIE_SECURE`：HTTPS 部署时设为 `true`。
 - `CF_SUB_REQUIRE_AUTH_SUB`：是否要求订阅也登录。
+- `CF_SUB_OBFUSCATE_SUB`：订阅混淆的服务端默认值，默认 `true`；只决定页面生成的链接写法，服务端两种形式都接受。
 - `CF_SUB_MAX_NODES`：最终节点上限，默认 5000。
 - `CF_SUB_MAX_SOURCE_ENTRIES`：所有 IP 源合计条目上限，默认 5000。
 - `CF_SUB_UPSTREAM_TIMEOUT_SECS`：单次上游请求超时，默认 6 秒。

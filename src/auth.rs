@@ -302,6 +302,7 @@ mod tests {
             session_ttl: Duration::from_secs(3600),
             cookie_secure: false,
             require_auth_sub: false,
+            obfuscate_subscription: true,
             trust_proxy: false,
             allow_legacy_sources: true,
             base_path: String::new(),

@@ -4,7 +4,10 @@ use axum::{
     extract::ConnectInfo,
     http::{Request, StatusCode, header},
 };
-use base64::{Engine, engine::general_purpose::STANDARD};
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
 use cf_vps_sub::{
     app::{AppState, router},
     config::Config,
@@ -25,6 +28,7 @@ fn config(password: bool) -> Arc<Config> {
         session_ttl: Duration::from_secs(3600),
         cookie_secure: false,
         require_auth_sub: false,
+        obfuscate_subscription: true,
         trust_proxy: false,
         allow_legacy_sources: true,
         base_path: String::new(),
@@ -99,6 +103,7 @@ async fn home_is_localized_and_has_security_headers() {
     assert!(body.contains("assets/app.js"));
     assert!(body.contains("id=\"settingsPage\""));
     assert!(body.contains("id=\"ipSourceOptions\""));
+    assert!(body.contains("id=\"switchObfuscate\""));
     assert!(!body.contains("switchNative"));
     assert!(body.contains("https://convert.example/sub?x=1&amp;y=2"));
     assert!(!body.contains("onclick="));
@@ -203,6 +208,38 @@ async fn subscription_requires_domain_and_generates_preferred_domain_nodes() {
     assert_eq!(decoded.lines().count(), 7);
     assert!(decoded.contains("@cloudflare.182682.xyz:443?"));
     assert!(decoded.contains("host=worker.example.com"));
+}
+
+#[tokio::test]
+async fn obfuscated_subscription_matches_plain_query() {
+    let plain = "domain=worker.example.com&epd=yes&domainSources=default&ipSources=unknown";
+    let token = URL_SAFE_NO_PAD.encode(plain);
+    let response = app(false)
+        .oneshot(
+            Request::builder()
+                .uri(format!("/id/sub?s={token}"))
+                .header(header::HOST, "sub.example.com:3000")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let decoded = String::from_utf8(STANDARD.decode(text(response).await.trim()).unwrap()).unwrap();
+    assert_eq!(decoded.lines().count(), 7);
+    assert!(decoded.contains("host=worker.example.com"));
+
+    let broken = app(false)
+        .oneshot(
+            Request::builder()
+                .uri("/id/sub?s=%21%21not-base64%21%21")
+                .header(header::HOST, "sub.example.com:3000")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(broken.status(), StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]
