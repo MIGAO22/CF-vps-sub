@@ -78,34 +78,17 @@ fn probe_fields(mapping: &mut Mapping) {
     put(mapping, "tolerance", YamlValue::from(50));
 }
 
-fn provider_tag(filter: &str, tags: &mut HashMap<String, String>) -> String {
-    if let Some(tag) = tags.get(filter) {
-        return tag.clone();
-    }
-    let tag = if filter == ".*" {
-        "sub_all".to_string()
-    } else {
-        format!("sub_f{}", tags.len())
+fn proxy_providers(sub_url: &str) -> Mapping {
+    let entry = {
+        let mut e = Mapping::new();
+        put(&mut e, "type", text("http"));
+        put(&mut e, "url", text(sub_url));
+        put(&mut e, "path", text("./providers/sub.yaml"));
+        put(&mut e, "interval", YamlValue::from(86400));
+        e
     };
-    tags.insert(filter.to_string(), tag.clone());
-    tag
-}
-
-fn proxy_providers(tags: &HashMap<String, String>, sub_url: &str) -> Mapping {
-    let mut ordered: Vec<(&String, &String)> = tags.iter().collect();
-    ordered.sort_by(|a, b| a.1.cmp(b.1));
     let mut out = Mapping::new();
-    for (filter, tag) in ordered {
-        let mut entry = Mapping::new();
-        put(&mut entry, "type", text("http"));
-        put(&mut entry, "url", text(sub_url));
-        put(&mut entry, "path", text(&format!("./providers/{tag}.yaml")));
-        put(&mut entry, "interval", YamlValue::from(86400));
-        if filter != ".*" {
-            put(&mut entry, "filter", text(filter));
-        }
-        out.insert(text(tag), YamlValue::Mapping(entry));
-    }
+    out.insert(text("sub"), YamlValue::Mapping(entry));
     out
 }
 
@@ -135,7 +118,6 @@ fn provider_of(filter: Option<&str>) -> &str {
 pub fn render_clash(key: &str, sub_url: &str) -> AppResult<String> {
     let template = lookup(key)?;
     let defined: HashSet<String> = template.groups.iter().map(|g| g.n.clone()).collect();
-    let mut tags: HashMap<String, String> = HashMap::new();
     let mut order: Vec<usize> = Vec::new();
     for rule in &template.rules {
         if let Some(index) = rule.p {
@@ -150,38 +132,36 @@ pub fn render_clash(key: &str, sub_url: &str) -> AppResult<String> {
         let mut entry = Mapping::new();
         put(&mut entry, "name", text(&group.n));
         put(&mut entry, "type", text(&group.t));
-        let mut members: Vec<YamlValue> = if group.t == "select" {
-            group
-                .m
-                .iter()
-                .map(|member| text(member.trim_start_matches("[]")))
-                .filter(|value| {
-                    value.as_str().is_some_and(|name| {
-                        name == "DIRECT" || name == "REJECT" || defined.contains(name)
-                    })
-                })
-                .collect()
+        // mihomo 通过 use 引入 proxy-provider，分组自己的 filter 负责挑节点
+        let mut uses_provider = false;
+        let mut members: Vec<YamlValue> = Vec::new();
+        if group.t == "select" {
+            for member in &group.m {
+                let name = member.trim_start_matches("[]");
+                if name == ".*" {
+                    uses_provider = true;
+                } else if name == "DIRECT" || name == "REJECT" || defined.contains(name) {
+                    members.push(text(name));
+                }
+            }
         } else {
-            vec![text(&provider_tag(
-                provider_of(group.f.as_deref()),
-                &mut tags,
-            ))]
-        };
-        if members.is_empty() {
-            members.push(text(&provider_tag(
-                provider_of(group.f.as_deref()),
-                &mut tags,
-            )));
-        }
-        if group.t != "select" {
-            members.push(text("DIRECT"));
+            uses_provider = true;
+            let filter = provider_of(group.f.as_deref());
+            if filter != ".*" {
+                put(&mut entry, "filter", text(filter));
+            }
             probe_fields(&mut entry);
             if group.t == "load-balance" {
                 // 默认 consistent-hashing 不是轮询，模板里的负载均衡意图是按节点摊开
                 put(&mut entry, "strategy", text("round-robin"));
             }
         }
-        put(&mut entry, "proxies", YamlValue::Sequence(members));
+        if !members.is_empty() {
+            put(&mut entry, "proxies", YamlValue::Sequence(members));
+        }
+        if uses_provider {
+            put(&mut entry, "use", YamlValue::Sequence(vec![text("sub")]));
+        }
         groups.push(YamlValue::Mapping(entry));
     }
 
@@ -208,7 +188,7 @@ pub fn render_clash(key: &str, sub_url: &str) -> AppResult<String> {
     put(&mut config, "proxies", YamlValue::Sequence(Vec::new()));
     config.insert(
         text("proxy-providers"),
-        YamlValue::Mapping(proxy_providers(&tags, sub_url)),
+        YamlValue::Mapping(proxy_providers(sub_url)),
     );
     config.insert(text("rule-providers"), YamlValue::Mapping(providers));
     put(&mut config, "proxy-groups", YamlValue::Sequence(groups));
@@ -360,8 +340,12 @@ mod tests {
         let yaml = render_clash("ACL4SSR_Online_Full_MultiMode", url).unwrap();
         let value: serde_json::Value = serde_yaml::from_str(&yaml).unwrap();
         let providers = value["proxy-providers"].as_object().unwrap();
-        assert!(providers.contains_key("sub_all"));
-        assert_eq!(providers["sub_all"]["url"], url);
+        assert_eq!(
+            providers.len(),
+            1,
+            "只需要一个 provider，分组用 filter 自行挑节点"
+        );
+        assert_eq!(providers["sub"]["url"], url);
         assert!(yaml.contains("rule-providers:"));
         assert!(yaml.contains("RULE-SET,r0,"));
         assert!(yaml.contains("MATCH,"));
@@ -374,16 +358,22 @@ mod tests {
             .filter_map(|g| g["name"].as_str().map(str::to_string))
             .collect();
         for group in groups {
-            for member in group["proxies"].as_array().unwrap() {
-                let name = member.as_str().unwrap_or_default();
-                assert!(
-                    matches!(name, "DIRECT" | "REJECT")
-                        || defined.contains(name)
-                        || name.starts_with("sub_"),
-                    "分组引用了不存在的成员: {name}"
-                );
+            if let Some(list) = group["proxies"].as_array() {
+                for member in list {
+                    let name = member.as_str().unwrap_or_default();
+                    assert!(
+                        matches!(name, "DIRECT" | "REJECT") || defined.contains(name),
+                        "分组引用了不存在的成员: {name}"
+                    );
+                }
             }
+            let uses = group["use"].as_array().unwrap_or(&Vec::new());
+            assert!(
+                group["proxies"].as_array().is_some() || !uses.is_empty(),
+                "分组既无成员也无 provider 引用"
+            );
         }
+        assert!(yaml.contains("filter: (港|HK"));
     }
 
     #[test]
