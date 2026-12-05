@@ -1298,7 +1298,9 @@
             .card::after { inset: -25%; filter: blur(14px); }
             .form-group { margin-bottom: 18px; }
             .form-group input,
-            .form-group textarea { padding: 12px 14px; font-size: 16px; }
+            .form-group textarea,
+            .form-group select { padding: 12px 14px; font-size: 16px; }
+            .form-group select { padding-right: 36px; }
 
             .list-item {
                 min-height: 46px;
