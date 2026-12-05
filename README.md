@@ -155,6 +155,16 @@ Compose 默认将宿主机的 `6699` 映射到容器内的 `3000`，并且只绑
 
 未设置 `CF_SUB_PASSWORD` 时，调试接口返回 404。订阅接口默认公开；设置 `CF_SUB_REQUIRE_AUTH_SUB=true` 后，订阅也要求登录。设置 `CF_SUB_BASE_PATH=/cf` 后，下表所有路径都会加上 `/cf` 前缀。
 
+## 内置订阅模板
+
+首页提供两个互相独立的模板选择器（Clash / Loon），默认「不使用模板」。开启第三方订阅转换时模板不参与——模板是本服务的原生输出能力。
+
+- 目录取自 ACL4SSR 的 33 个 INI（与 subconverter `base/config` 自带的是同一批），选出规则集互不重复、且覆盖负载均衡/故障转移的 20 个变体。
+- 服务端不合并节点：Clash 输出单个 `proxy-providers`，各分组用自带 `filter` 挑节点（provider 必须通过 `use:` 引用，写进 `proxies` 会 parse 失败），分流用 `rule-providers` + `RULE-SET`；Loon 对应 `[Remote Proxy]` + `[Remote Filter]` + `[Remote Rule]`。节点归组与规则下载都由客户端完成，订阅体积不增长。
+- `load-balance` 显式写 `strategy: round-robin`（mihomo 默认是 `consistent-hashing`，不写就不是轮询）；Loon 侧对应 `algorithm=round-robin`。
+- `target=providers` 输出 `{proxies: [...]}` YAML 专供 provider 拉取——mihomo 的 provider 不解析订阅链接列表，只吃 YAML。
+- 20 份 Clash 输出与全部远程规则 URL 已在真机用 mihomo v1.19.17 逐份校验通过。Loon 没有命令行校验器，仅做结构核对，且分组名剥离 emoji（官方文档只证实中文名可用）。
+
 ## 订阅参数
 
 基础格式：
@@ -179,6 +189,7 @@ https://your-vps.example.com/{UUID}/sub?s=ZG9tYWluPXlvdXItd29ya2VyLmV4YW1wbGUuY2
 | `tlsMode` | `std` | `std` 单端口、`all` 全端口、`sel` 按加密方式选择；列表里未标注端口的 IP 按此展开，已带端口的条目沿用源端口 |
 | `tlsEnc` | `yes` | `std/sel` 下仅加密端口还是仅明文端口 |
 | `ex` / `eg` | `no` / `no` | XHTTP / gRPC；gRPC 优先，都不开则 WebSocket |
+| `tpl` | 无 | 内置模板名，见「内置订阅模板」；未知取值返回 400 |
 | `path` | `/` | WS/XHTTP 路径 |
 | `grpcServiceName` | `grpc-service` | gRPC 服务名 |
 | `grpcMode` | `gun` | `gun` 或 `multi` |
@@ -188,7 +199,7 @@ https://your-vps.example.com/{UUID}/sub?s=ZG9tYWluPXlvdXItd29ya2VyLmV4YW1wbGUuY2
 | `customDNS` | `https://dns.joeyblog.eu.org/joeyblog` | ECH DoH 地址 |
 | `ipv4` / `ipv6` | `yes` | 动态源 IP 版本过滤 |
 | `ispMobile` / `ispUnicom` / `ispTelecom` | `yes` | 动态源运营商过滤 |
-| `target` | `base64` | `base64`、`clash`、`surge`、`quantumult`、`sing-box`、`loon`。`loon` 输出 `[Proxy]/[Proxy Group]/[Rule]` 带自动选择、故障转移、负载均衡(round-robin) 分组；`sing-box` 输出 selector+urltest；`quantumult` 当前只给 base64 节点列表（QX 无 XHTTP/gRPC 语法，不输出分组）。命中客户端表达不了的组合（sing-box+XHTTP、sing-box+gRPC multi、Loon+ECH）直接返回 400 说明原因，不做降级配置 |
+| `target` | `base64` | `base64`、`clash`、`surge`、`quantumult`、`sing-box`、`loon`、`providers`。`loon` 输出 `[Proxy]/[Proxy Group]/[Rule]` 带自动选择、故障转移、负载均衡(round-robin) 分组；`sing-box` 输出 selector+urltest；`quantumult` 当前只给 base64 节点列表（QX 无 XHTTP/gRPC 语法，不输出分组）。命中客户端表达不了的组合（sing-box+XHTTP、sing-box+gRPC multi、Loon+ECH）直接返回 400 说明原因，不做降级配置 |
 | `piu` | 内置 GitHub 列表 | 旧版自定义列表地址或文本 |
 | `epi` / `egi` / `dkby` / `grpcTls` | 兼容参数 | 仅在旧版分支或对应新参数缺席时生效 |
 
