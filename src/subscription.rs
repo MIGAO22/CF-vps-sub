@@ -520,9 +520,14 @@ pub fn render(nodes: &[Node], target: Target) -> AppResult<(String, &'static str
 
 /// Loon 用逗号分隔字段，`|` 是否需要转义官方文档没写，两者一律换掉以免解析错位。
 pub(crate) fn loon_name(name: &str) -> String {
+    // 官方文档只证实中文与 ASCII 名称可用，emoji 无任何依据，一律去掉
     let cleaned: String = name
         .chars()
-        .filter(|ch| *ch != '"' && !ch.is_control())
+        .filter(|ch| {
+            ch.is_ascii_graphic()
+                || *ch == ' '
+                || matches!(ch, '\u{3000}'..='\u{303f}' | '\u{4e00}'..='\u{9fff}' | '\u{ff00}'..='\u{ffef}')
+        })
         .map(|ch| match ch {
             ',' | '|' => '_',
             ch => ch,
@@ -1267,7 +1272,7 @@ mod tests {
     #[test]
     fn loon_renders_sections_groups_and_final_rule() {
         let mut xhttp = singbox_node(Transport::Xhttp);
-        xhttp.name = "S5公益优选 | HK | 1.2.3.4".into();
+        xhttp.name = "🚀 S5公益优选 | HK | 1.2.3.4".into();
         let mut grpc = singbox_node(Transport::Grpc);
         grpc.name = "节点二".into();
         grpc.grpc_mode = "multi".into();
@@ -1280,6 +1285,7 @@ mod tests {
         assert!(text.ends_with("FINAL,PROXY\n"));
         // 逗号与竖线会打乱 Loon 的字段分隔，必须被替换
         assert!(text.contains("S5公益优选 _ HK _ 1.2.3.4 = VLESS,104.18.1.1,443,"));
+        assert!(!text.contains("🚀"), "Loon 名称不应保留 emoji");
         assert!(text.contains("transport=xhttp"));
         assert!(text.contains("xhttp-mode=auto"));
         assert!(text.contains("grpc-mode=multi"));
