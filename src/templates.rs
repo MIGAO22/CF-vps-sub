@@ -136,13 +136,24 @@ pub fn render_clash(key: &str, sub_url: &str) -> AppResult<String> {
         let mut uses_provider = false;
         let mut members: Vec<YamlValue> = Vec::new();
         if group.t == "select" {
+            let mut patterns: Vec<String> = Vec::new();
             for member in &group.m {
-                let name = member.trim_start_matches("[]");
-                if name == ".*" {
+                if let Some(name) = member.strip_prefix("[]") {
+                    if name == ".*" {
+                        uses_provider = true;
+                    } else if name == "DIRECT" || name == "REJECT" || defined.contains(name) {
+                        members.push(text(name));
+                    }
+                } else if member == ".*" {
                     uses_provider = true;
-                } else if name == "DIRECT" || name == "REJECT" || defined.contains(name) {
-                    members.push(text(name));
+                } else {
+                    // ACL4SSR 的 select 组也能直接写筛选正则，例如奈飞解锁节点
+                    patterns.push(member.clone());
                 }
+            }
+            if !patterns.is_empty() {
+                uses_provider = true;
+                put(&mut entry, "filter", text(&patterns.join("|")));
             }
         } else {
             uses_provider = true;
@@ -201,6 +212,16 @@ pub fn render_clash(key: &str, sub_url: &str) -> AppResult<String> {
     Ok(yaml)
 }
 
+/// 为筛选正则分配（或复用）一个 [Remote Filter] 名称。
+fn filter_tag(pattern: &str, filters: &mut HashMap<String, String>) -> String {
+    if let Some(tag) = filters.get(pattern) {
+        return tag.clone();
+    }
+    let tag = format!("RF{}", filters.len() + 1);
+    filters.insert(pattern.to_string(), tag.clone());
+    tag
+}
+
 pub fn render_loon(key: &str, sub_url: &str) -> AppResult<String> {
     let template = lookup(key)?;
     let mut renamed: HashMap<String, String> = HashMap::new();
@@ -229,36 +250,40 @@ pub fn render_loon(key: &str, sub_url: &str) -> AppResult<String> {
     let mut groups = Vec::new();
     for group in &template.groups {
         let name = policy(&group.n);
-        let members: Vec<String> = if group.t == "select" {
-            group
-                .m
-                .iter()
-                .map(|member| member.trim_start_matches("[]").to_string())
-                .filter(|member| member == "DIRECT" || renamed.contains_key(member))
-                .map(|member| {
-                    if member == "DIRECT" {
-                        member
-                    } else {
-                        policy(&member)
+        let mut members: Vec<String> = Vec::new();
+        if group.t == "select" {
+            let mut patterns: Vec<String> = Vec::new();
+            for raw in &group.m {
+                if let Some(name) = raw.strip_prefix("[]") {
+                    if name == ".*" {
+                        members.push("SUB".to_string());
+                    } else if name == "DIRECT" || name == "REJECT" || renamed.contains_key(name) {
+                        members.push(if name == "DIRECT" || name == "REJECT" {
+                            name.to_string()
+                        } else {
+                            policy(name)
+                        });
                     }
-                })
-                .collect()
+                } else if raw == ".*" {
+                    members.push("SUB".to_string());
+                } else {
+                    patterns.push(raw.clone());
+                }
+            }
+            if !patterns.is_empty() {
+                members.push(filter_tag(&patterns.join("|"), &mut filters));
+            }
         } else {
             let filter = provider_of(group.f.as_deref());
-            if filter == ".*" {
-                vec!["SUB".to_string()]
+            members.push(if filter == ".*" {
+                "SUB".to_string()
             } else {
-                let tag = match filters.get(filter) {
-                    Some(tag) => tag.clone(),
-                    None => {
-                        let tag = format!("RF{}", filters.len() + 1);
-                        filters.insert(filter.to_string(), tag.clone());
-                        tag
-                    }
-                };
-                vec![tag]
-            }
-        };
+                filter_tag(filter, &mut filters)
+            });
+        }
+        if members.is_empty() {
+            members.push("SUB".to_string());
+        }
         let line = match group.t.as_str() {
             "select" => format!("{name} = select,{}", members.join(",")),
             "url-test" => format!(
