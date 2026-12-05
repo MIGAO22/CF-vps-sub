@@ -594,7 +594,7 @@ fn render_loon(nodes: &[Node]) -> AppResult<String> {
     let names = unique_names(sanitized.iter().map(String::as_str));
     let mut proxies = Vec::new();
     for (node, name) in nodes.iter().zip(&names) {
-        proxies.push(loon_node_line(node, &name)?);
+        proxies.push(loon_node_line(node, name)?);
     }
 
     // 自动选择/故障转移/负载均衡只挂前 64 个节点，避免 Loon 逐个测速拖慢首启
@@ -686,7 +686,7 @@ fn render_singbox(nodes: &[Node]) -> AppResult<String> {
     let names = unique_names(nodes.iter().map(|node| node.name.as_str()));
     let mut proxies = Vec::new();
     for (node, name) in nodes.iter().zip(&names) {
-        proxies.push(singbox_outbound(node, &name)?);
+        proxies.push(singbox_outbound(node, name)?);
     }
     let members: Vec<JsonValue> = names.into_iter().map(JsonValue::String).collect();
     let mut selector = members.clone();
