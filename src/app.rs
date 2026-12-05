@@ -341,11 +341,13 @@ fn template_root(
         })
         .collect::<Vec<_>>()
         .join("&");
+    Ok(sub_url(host, &config.base_path, user, &plain))
+}
+
+/// 拆成纯函数：base_path 为空时少一个斜杠就会让所有 provider 失效。
+fn sub_url(host: &str, base_path: &str, user: &str, plain: &str) -> String {
     let mark = if plain.is_empty() { "" } else { "?" };
-    Ok(format!(
-        "http://{host}{}{user}/sub{mark}{plain}",
-        config.base_path
-    ))
+    format!("http://{host}{base_path}/{user}/sub{mark}{plain}")
 }
 
 async fn health() -> Response {
@@ -534,6 +536,18 @@ fn client_ip(config: &Config, headers: &HeaderMap, peer: SocketAddr) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn template_root_keeps_a_single_slash() {
+        assert_eq!(
+            sub_url("127.0.0.1:16699", "", "uuidtest", "domain=a.com"),
+            "http://127.0.0.1:16699/uuidtest/sub?domain=a.com"
+        );
+        assert_eq!(
+            sub_url("vps:6699", "/cf", "id1", ""),
+            "http://vps:6699/cf/id1/sub"
+        );
+    }
 
     #[test]
     fn request_domain_rejects_invalid_host() {
