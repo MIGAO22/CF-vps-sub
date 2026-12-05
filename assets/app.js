@@ -957,9 +957,10 @@
         }
 
         function toBase64Url(text) {
-            const bytes = new TextEncoder().encode(text);
-            let binary = '';
-            bytes.forEach(function (byte) { binary += String.fromCharCode(byte); });
+            // 查询串的值都已 encodeURIComponent，正常只会是 ASCII；非 ASCII 时才走 UTF-8 编码
+            const binary = /^[\x00-\xFF]*$/.test(text)
+                ? text
+                : Array.from(new TextEncoder().encode(text), (byte) => String.fromCharCode(byte)).join('');
             return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
         }
 
