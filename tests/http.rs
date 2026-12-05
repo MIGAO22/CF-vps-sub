@@ -104,6 +104,7 @@ async fn home_is_localized_and_has_security_headers() {
     assert!(body.contains("id=\"settingsPage\""));
     assert!(body.contains("id=\"ipSourceOptions\""));
     assert!(body.contains("id=\"switchObfuscate\""));
+    assert!(body.contains("id=\"switchConverter\""));
     assert!(!body.contains("switchNative"));
     assert!(body.contains("https://convert.example/sub?x=1&amp;y=2"));
     assert!(!body.contains("onclick="));

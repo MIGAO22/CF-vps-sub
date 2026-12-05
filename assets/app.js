@@ -261,14 +261,14 @@
             const el = document.getElementById('switchObfuscate');
             if (el) el.classList.toggle('active', enabled);
 
-            let direct = true;
-            try { direct = localStorage.getItem('cfSubDirectLink') !== '0'; } catch (error) {}
-            switches.switchDirectLink = direct;
-            const directEl = document.getElementById('switchDirectLink');
-            if (directEl) directEl.classList.toggle('active', direct);
+            let converterOn = false;
+            try { converterOn = localStorage.getItem('cfSubConverter') === '1'; } catch (error) {}
+            switches.switchConverter = converterOn;
+            const converterEl = document.getElementById('switchConverter');
+            if (converterEl) converterEl.classList.toggle('active', converterOn);
         }
 
-        // 服务端已实现原生输出的客户端类型，直连时不必经过转换后端
+        // 服务端已实现原生输出的客户端类型；不在表里的类型只有打开第三方转换才可用
         const NATIVE_TARGETS = { clash: 'clash', surge: 'surge', quanx: 'quanx' };
 
         function applyDefaultSources() {
@@ -340,7 +340,7 @@
             switchWS: false,
             switchGRPC: false,
             switchObfuscate: true,
-            switchDirectLink: true,
+            switchConverter: false,
             // grpcPortMode 已移至 switches 外部作为字符串状态变量(见下方注释)
         };
 
@@ -645,8 +645,8 @@
             if (id === 'switchObfuscate') {
                 try { localStorage.setItem('cfSubObfuscate', switches.switchObfuscate ? '1' : '0'); } catch (error) {}
             }
-            if (id === 'switchDirectLink') {
-                try { localStorage.setItem('cfSubDirectLink', switches.switchDirectLink ? '1' : '0'); } catch (error) {}
+            if (id === 'switchConverter') {
+                try { localStorage.setItem('cfSubConverter', switches.switchConverter ? '1' : '0'); } catch (error) {}
             }
             if (id === 'switchDomain') {
                 const domainSrcGroup = document.getElementById('domainSourceGroup');
@@ -1109,13 +1109,13 @@
                     });
                 }
             } else {
-                const nativeTarget = switches.switchDirectLink ? NATIVE_TARGETS[clientType] : null;
+                const nativeTarget = NATIVE_TARGETS[clientType];
                 if (nativeTarget) {
                     finalUrl = subscriptionUrl + '&target=' + nativeTarget;
+                } else if (!switches.switchConverter) {
+                    alert(displayName + ' 暂无本服务原生输出格式；如需使用请在设置里打开「使用第三方订阅转换后端」');
+                    return;
                 } else {
-                    if (switches.switchDirectLink) {
-                        alert(displayName + ' 本服务暂无原生输出格式，这条链接仍会经过第三方转换后端');
-                    }
                     // 使用自定义订阅转换地址（如果用户填写了的话）
                     const customConvertUrl = document.getElementById('customConvertUrl')?.value.trim();
                     const converterUrl = customConvertUrl || SUB_CONVERTER_URL;

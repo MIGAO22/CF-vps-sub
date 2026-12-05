@@ -231,15 +231,15 @@
                 </div>
 
                 <div class="settings-section">
-                    <h2 class="section-title">订阅直连本服务</h2>
-                    <div class="list-item" data-action="toggleSwitch" data-args="[&quot;switchDirectLink&quot;]">
+                    <h2 class="section-title">第三方订阅转换</h2>
+                    <div class="list-item" data-action="toggleSwitch" data-args="[&quot;switchConverter&quot;]">
                         <div>
-                            <div class="list-item-label">不经过第三方转换后端</div>
-                            <div class="list-item-description">开启后 CLASH / STASH / SURGE / QUANTUMULT X 直接生成本服务链接（服务端输出对应格式），第三方转换器不再参与取内容，也就拿不到你的 UUID 和节点列表</div>
+                            <div class="list-item-label">使用第三方订阅转换后端</div>
+                            <div class="list-item-description">默认关闭：所有客户端链接都指向本服务，由 VPS 输出对应格式，第三方拿不到你的 UUID 和节点列表。打开后才按「自定义订阅转换地址」生成链接</div>
                         </div>
-                        <div class="switch" id="switchDirectLink"></div>
+                        <div class="switch" id="switchConverter"></div>
                     </div>
-                    <p class="settings-help">关闭时仍按「自定义订阅转换地址」生成。SING-BOX 与 LOON 本服务暂无原生输出格式，点击时会明确提示该链接仍然经过第三方。V2RAY / V2RAYNG / NEKORAY / Shadowrocket 一直是直连，不受此项影响。</p>
+                    <p class="settings-help">关闭状态下不会再有任何指向第三方的链接；若某个客户端本服务暂不支持原生输出，会直接说明而不会偷偷送回转换器。V2RAY / V2RAYNG / NEKORAY / Shadowrocket 一直是直连，不受此项影响。</p>
                 </div>
 
                 <div class="settings-section">
