@@ -188,7 +188,7 @@ https://your-vps.example.com/{UUID}/sub?s=ZG9tYWluPXlvdXItd29ya2VyLmV4YW1wbGUuY2
 | `customDNS` | `https://dns.joeyblog.eu.org/joeyblog` | ECH DoH 地址 |
 | `ipv4` / `ipv6` | `yes` | 动态源 IP 版本过滤 |
 | `ispMobile` / `ispUnicom` / `ispTelecom` | `yes` | 动态源运营商过滤 |
-| `target` | `base64` | `base64`、`clash`、`surge`、`quantumult` |
+| `target` | `base64` | `base64`、`clash`、`surge`、`quantumult`、`sing-box`、`loon`。`loon` 输出 `[Proxy]/[Proxy Group]/[Rule]` 带自动选择、故障转移、负载均衡(round-robin) 分组；`sing-box` 输出 selector+urltest；`quantumult` 当前只给 base64 节点列表（QX 无 XHTTP/gRPC 语法，不输出分组）。命中客户端表达不了的组合（sing-box+XHTTP、sing-box+gRPC multi、Loon+ECH）直接返回 400 说明原因，不做降级配置 |
 | `piu` | 内置 GitHub 列表 | 旧版自定义列表地址或文本 |
 | `epi` / `egi` / `dkby` / `grpcTls` | 兼容参数 | 仅在旧版分支或对应新参数缺席时生效 |
 

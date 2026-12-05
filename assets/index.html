@@ -239,7 +239,7 @@
                         </div>
                         <div class="switch" id="switchConverter"></div>
                     </div>
-                    <p class="settings-help">关闭状态下不会再有任何指向第三方的链接；若某个客户端本服务暂不支持原生输出，会直接说明而不会偷偷送回转换器。V2RAY / V2RAYNG / NEKORAY / Shadowrocket 一直是直连，不受此项影响。SING-BOX 受客户端自身限制：sing-box 不支持 XHTTP 传输，也移除了 gRPC multi-mode，用 SING-BOX 时请把传输协议切到 WebSocket 或 gRPC(gun)，否则服务端会明确报错而不是降级输出。LOON 的原生输出格式尚在核对官方文档。</p>
+                    <p class="settings-help">关闭状态下不会再有任何指向第三方的链接。各客户端的本服务原生输出限制（按官方文档与真实配置实测，不做静默降级）：CLASH / STASH 全格式支持；LOON 支持 XHTTP、gRPC(gun/multi)，不支持 ECH；SURGE 支持 WS 与 gRPC；SING-BOX 不支持 XHTTP 也不支持 gRPC multi-mode；QUANTUMULT X 无 XHTTP/gRPC 语法，且不提供分组策略模板，只给节点列表。命中不支持的组合时服务端直接报错说明原因。</p>
                 </div>
 
                 <div class="settings-section">

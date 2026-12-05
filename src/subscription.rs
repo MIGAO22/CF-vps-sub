@@ -513,7 +513,123 @@ pub fn render(nodes: &[Node], target: Target) -> AppResult<(String, &'static str
         Target::Clash => Ok((render_clash(nodes)?, "text/yaml; charset=utf-8")),
         Target::Surge => Ok((render_surge(nodes), "text/plain; charset=utf-8")),
         Target::SingBox => Ok((render_singbox(nodes)?, "application/json; charset=utf-8")),
+        Target::Loon => Ok((render_loon(nodes)?, "text/plain; charset=utf-8")),
     }
+}
+
+/// Loon 用逗号分隔字段，`|` 是否需要转义官方文档没写，两者一律换掉以免解析错位。
+fn loon_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .filter(|ch| *ch != '"' && !ch.is_control())
+        .map(|ch| match ch {
+            ',' | '|' => '_',
+            ch => ch,
+        })
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        "节点".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn loon_node_line(node: &Node, name: &str) -> AppResult<String> {
+    if node.ech.is_some() {
+        return Err(crate::error::AppError::bad_request(
+            "Loon 不支持 ECH，请关闭 ECH 后再生成 Loon 订阅",
+        ));
+    }
+    let mut fields = vec![
+        match node.protocol {
+            Protocol::Vless => "VLESS".to_string(),
+            Protocol::Trojan => "trojan".to_string(),
+            Protocol::Vmess => "vmess".to_string(),
+        },
+        node.address.clone(),
+        node.port.to_string(),
+    ];
+    match node.protocol {
+        Protocol::Vmess => {
+            fields.push("aes-128-gcm".to_string());
+            fields.push(format!("\"{}\"", node.user));
+            fields.push("alterId=0".to_string());
+        }
+        Protocol::Vless | Protocol::Trojan => fields.push(format!("\"{}\"", node.user)),
+    }
+    match node.transport {
+        Transport::Ws => {
+            fields.push("transport=ws".to_string());
+            fields.push(format!("path=\"{}\"", node.path));
+            fields.push(format!("host=\"{}\"", node.domain));
+        }
+        Transport::Xhttp => {
+            fields.push("transport=xhttp".to_string());
+            fields.push(format!("path=\"{}\"", node.path));
+            fields.push(format!("host=\"{}\"", node.domain));
+            fields.push("xhttp-mode=auto".to_string());
+        }
+        Transport::Grpc => {
+            fields.push("transport=grpc".to_string());
+            fields.push(format!("grpc-service-name=\"{}\"", node.grpc_service_name));
+            let mode = if node.grpc_mode == "multi" {
+                "multi"
+            } else {
+                "gun"
+            };
+            fields.push(format!("grpc-mode={mode}"));
+        }
+    }
+    fields.push(format!("over-tls={}", node.tls));
+    if node.tls {
+        fields.push(format!("sni={}", node.domain));
+    }
+    fields.push("udp=true".to_string());
+    Ok(format!("{name} = {}", fields.join(",")))
+}
+
+fn render_loon(nodes: &[Node]) -> AppResult<String> {
+    let sanitized: Vec<String> = nodes.iter().map(|node| loon_name(&node.name)).collect();
+    let names = unique_names(sanitized.iter().map(String::as_str));
+    let mut proxies = Vec::new();
+    for (node, name) in nodes.iter().zip(&names) {
+        proxies.push(loon_node_line(node, &name)?);
+    }
+
+    // 自动选择/故障转移/负载均衡只挂前 64 个节点，避免 Loon 逐个测速拖慢首启
+    let probe_members = if names.len() > 64 {
+        &names[..64]
+    } else {
+        names.as_slice()
+    }
+    .join(",");
+    let mut groups = vec![
+        format!(
+            "自动选择 = url-test,{probe_members},url=http://www.gstatic.com/generate_204,interval=600,tolerance=50"
+        ),
+        format!(
+            "故障转移 = fallback,{probe_members},url=http://www.gstatic.com/generate_204,interval=600,max-timeout=3000"
+        ),
+        format!(
+            "负载均衡 = load-balance,{probe_members},url=http://www.gstatic.com/generate_204,interval=600,algorithm=round-robin,max-timeout=3000"
+        ),
+    ];
+    let mut selector = vec![
+        "自动选择".to_string(),
+        "故障转移".to_string(),
+        "负载均衡".to_string(),
+    ];
+    selector.extend(names.iter().cloned());
+    selector.push("DIRECT".to_string());
+    groups.insert(0, format!("PROXY = select,{}", selector.join(",")));
+
+    let mut output = String::from("[Proxy]\n");
+    output.push_str(&proxies.join("\n"));
+    output.push_str("\n\n[Proxy Group]\n");
+    output.push_str(&groups.join("\n"));
+    output.push_str("\n\n[Rule]\nDOMAIN-SUFFIX,local,DIRECT\nIP-CIDR,127.0.0.0/8,DIRECT,no-resolve\ngeoip,cn,DIRECT\nFINAL,PROXY\n");
+    Ok(output)
 }
 
 fn singbox_outbound(node: &Node, tag: &str) -> AppResult<JsonValue> {
@@ -1125,5 +1241,36 @@ mod tests {
         multi.grpc_mode = "multi".into();
         let error = render_singbox(&[multi]).unwrap_err();
         assert!(format!("{error:?}").contains("multi"));
+    }
+
+    #[test]
+    fn loon_renders_sections_groups_and_final_rule() {
+        let mut xhttp = singbox_node(Transport::Xhttp);
+        xhttp.name = "S5公益优选 | HK | 1.2.3.4".into();
+        let mut grpc = singbox_node(Transport::Grpc);
+        grpc.name = "节点二".into();
+        grpc.grpc_mode = "multi".into();
+        let text = render_loon(&[xhttp, grpc]).unwrap();
+        assert!(text.contains("[Proxy]\n"));
+        assert!(text.contains("[Proxy Group]"));
+        assert!(text.contains("PROXY = select,自动选择,故障转移,负载均衡,"));
+        assert!(text.contains("负载均衡 = load-balance,"));
+        assert!(text.contains("algorithm=round-robin"));
+        assert!(text.ends_with("FINAL,PROXY\n"));
+        // 逗号与竖线会打乱 Loon 的字段分隔，必须被替换
+        assert!(text.contains("S5公益优选 _ HK _ 1.2.3.4 = VLESS,104.18.1.1,443,"));
+        assert!(text.contains("transport=xhttp"));
+        assert!(text.contains("xhttp-mode=auto"));
+        assert!(text.contains("grpc-mode=multi"));
+        assert!(text.contains("over-tls=true,sni=worker.example.com,udp=true"));
+        assert!(!text.contains("obfs="));
+    }
+
+    #[test]
+    fn loon_rejects_ech_it_cannot_express() {
+        let mut node = singbox_node(Transport::Ws);
+        node.ech = Some("ech.example.com+https://dns.example/dns".into());
+        let error = render_loon(&[node]).unwrap_err();
+        assert!(format!("{error:?}").contains("ECH"));
     }
 }

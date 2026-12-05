@@ -262,6 +262,57 @@ async fn clash_subscription_is_valid_yaml() {
 }
 
 #[tokio::test]
+async fn loon_subscription_has_groups_and_final_rule() {
+    let response = app(false)
+        .oneshot(
+            Request::builder()
+                .uri("/id/sub?domain=worker.example.com&epd=yes&domainSources=default&ipSources=unknown&target=loon")
+                .header(header::HOST, "sub.example.com")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = text(response).await;
+    assert!(body.contains("[Proxy]"));
+    assert!(body.contains("PROXY = select,自动选择,故障转移,负载均衡,"));
+    assert!(body.contains("algorithm=round-robin"));
+    assert!(body.ends_with("FINAL,PROXY\n"));
+}
+
+#[tokio::test]
+async fn singbox_subscription_rejects_xhttp_and_accepts_websocket() {
+    let rejected = app(false)
+        .oneshot(
+            Request::builder()
+                .uri("/id/sub?domain=worker.example.com&epd=yes&domainSources=default&ipSources=unknown&target=sing-box")
+                .header(header::HOST, "sub.example.com")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(rejected.status(), StatusCode::BAD_REQUEST);
+
+    let response = app(false)
+        .oneshot(
+            Request::builder()
+                .uri("/id/sub?domain=worker.example.com&epd=yes&domainSources=default&ipSources=unknown&target=sing-box&ex=no&ws=yes")
+                .header(header::HOST, "sub.example.com")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = text(response).await;
+    let value: Value = serde_json::from_str(&body).unwrap();
+    let outbounds = value["outbounds"].as_array().unwrap();
+    assert_eq!(outbounds[0]["type"], "selector");
+    assert_eq!(outbounds[1]["type"], "urltest");
+    assert_eq!(value["route"]["final"], "PROXY");
+}
+
+#[tokio::test]
 async fn login_uses_matching_csrf_cookie_and_signed_session() {
     let app = app(true);
     let response = app

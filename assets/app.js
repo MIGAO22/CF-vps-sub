@@ -270,7 +270,7 @@
 
         // 服务端已实现原生输出的客户端类型；不在表里的类型只有打开第三方转换才可用
         const NATIVE_TARGETS = {
-            clash: 'clash', surge: 'surge', quanx: 'quanx', 'sing-box': 'sing-box'
+            clash: 'clash', surge: 'surge', quanx: 'quanx', 'sing-box': 'sing-box', loon: 'loon'
         };
 
         function applyDefaultSources() {
