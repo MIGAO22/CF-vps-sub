@@ -260,7 +260,16 @@
             switches.switchObfuscate = enabled;
             const el = document.getElementById('switchObfuscate');
             if (el) el.classList.toggle('active', enabled);
+
+            let direct = true;
+            try { direct = localStorage.getItem('cfSubDirectLink') !== '0'; } catch (error) {}
+            switches.switchDirectLink = direct;
+            const directEl = document.getElementById('switchDirectLink');
+            if (directEl) directEl.classList.toggle('active', direct);
         }
+
+        // 服务端已实现原生输出的客户端类型，直连时不必经过转换后端
+        const NATIVE_TARGETS = { clash: 'clash', surge: 'surge', quanx: 'quanx' };
 
         function applyDefaultSources() {
             var ipMeta = document.querySelector('meta[name="default-ip-sources"]');
@@ -331,6 +340,7 @@
             switchWS: false,
             switchGRPC: false,
             switchObfuscate: true,
+            switchDirectLink: true,
             // grpcPortMode 已移至 switches 外部作为字符串状态变量(见下方注释)
         };
 
@@ -634,6 +644,9 @@
             switchEl.classList.toggle('active');
             if (id === 'switchObfuscate') {
                 try { localStorage.setItem('cfSubObfuscate', switches.switchObfuscate ? '1' : '0'); } catch (error) {}
+            }
+            if (id === 'switchDirectLink') {
+                try { localStorage.setItem('cfSubDirectLink', switches.switchDirectLink ? '1' : '0'); } catch (error) {}
             }
             if (id === 'switchDomain') {
                 const domainSrcGroup = document.getElementById('domainSourceGroup');
@@ -1096,33 +1109,41 @@
                     });
                 }
             } else {
-                // 使用自定义订阅转换地址（如果用户填写了的话）
-                const customConvertUrl = document.getElementById('customConvertUrl')?.value.trim();
-                const converterUrl = customConvertUrl || SUB_CONVERTER_URL;
-                if (!/^https?:\/\//i.test(converterUrl)) {
-                    alert('订阅转换地址必须以 http:// 或 https:// 开头');
-                    return;
+                const nativeTarget = switches.switchDirectLink ? NATIVE_TARGETS[clientType] : null;
+                if (nativeTarget) {
+                    finalUrl = subscriptionUrl + '&target=' + nativeTarget;
+                } else {
+                    if (switches.switchDirectLink) {
+                        alert(displayName + ' 本服务暂无原生输出格式，这条链接仍会经过第三方转换后端');
+                    }
+                    // 使用自定义订阅转换地址（如果用户填写了的话）
+                    const customConvertUrl = document.getElementById('customConvertUrl')?.value.trim();
+                    const converterUrl = customConvertUrl || SUB_CONVERTER_URL;
+                    if (!/^https?:\/\//i.test(converterUrl)) {
+                        alert('订阅转换地址必须以 http:// 或 https:// 开头');
+                        return;
+                    }
+                    let converter;
+                    try {
+                        converter = new URL(converterUrl);
+                    } catch (error) {
+                        alert('订阅转换地址无效');
+                        return;
+                    }
+                    converter.searchParams.set('target', clientType);
+                    converter.searchParams.set('url', subscriptionUrl);
+                    converter.searchParams.set('insert', 'false');
+                    converter.searchParams.set('emoji', 'true');
+                    converter.searchParams.set('list', 'false');
+                    converter.searchParams.set('xudp', 'false');
+                    converter.searchParams.set('udp', 'false');
+                    converter.searchParams.set('tfo', 'false');
+                    converter.searchParams.set('expand', 'true');
+                    converter.searchParams.set('scv', 'false');
+                    converter.searchParams.set('fdn', 'false');
+                    converter.searchParams.set('new_name', 'true');
+                    finalUrl = converter.toString();
                 }
-                let converter;
-                try {
-                    converter = new URL(converterUrl);
-                } catch (error) {
-                    alert('订阅转换地址无效');
-                    return;
-                }
-                converter.searchParams.set('target', clientType);
-                converter.searchParams.set('url', subscriptionUrl);
-                converter.searchParams.set('insert', 'false');
-                converter.searchParams.set('emoji', 'true');
-                converter.searchParams.set('list', 'false');
-                converter.searchParams.set('xudp', 'false');
-                converter.searchParams.set('udp', 'false');
-                converter.searchParams.set('tfo', 'false');
-                converter.searchParams.set('expand', 'true');
-                converter.searchParams.set('scv', 'false');
-                converter.searchParams.set('fdn', 'false');
-                converter.searchParams.set('new_name', 'true');
-                finalUrl = converter.toString();
 
                 const urlElement = document.getElementById('clientSubscriptionUrl');
                 urlElement.textContent = finalUrl;

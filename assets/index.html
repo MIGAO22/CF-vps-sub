@@ -231,6 +231,18 @@
                 </div>
 
                 <div class="settings-section">
+                    <h2 class="section-title">订阅直连本服务</h2>
+                    <div class="list-item" data-action="toggleSwitch" data-args="[&quot;switchDirectLink&quot;]">
+                        <div>
+                            <div class="list-item-label">不经过第三方转换后端</div>
+                            <div class="list-item-description">开启后 CLASH / STASH / SURGE / QUANTUMULT X 直接生成本服务链接（服务端输出对应格式），第三方转换器不再参与取内容，也就拿不到你的 UUID 和节点列表</div>
+                        </div>
+                        <div class="switch" id="switchDirectLink"></div>
+                    </div>
+                    <p class="settings-help">关闭时仍按「自定义订阅转换地址」生成。SING-BOX 与 LOON 本服务暂无原生输出格式，点击时会明确提示该链接仍然经过第三方。V2RAY / V2RAYNG / NEKORAY / Shadowrocket 一直是直连，不受此项影响。</p>
+                </div>
+
+                <div class="settings-section">
                     <h2 class="section-title">版本与更新</h2>
                     <div class="settings-row"><span>当前版本</span><strong>__VERSION__</strong></div>
                     <div class="settings-actions">
