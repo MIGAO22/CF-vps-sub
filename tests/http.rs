@@ -285,7 +285,7 @@ async fn singbox_subscription_rejects_xhttp_and_accepts_websocket() {
     let rejected = app(false)
         .oneshot(
             Request::builder()
-                .uri("/id/sub?domain=worker.example.com&epd=yes&domainSources=default&ipSources=unknown&target=sing-box")
+                .uri("/id/sub?domain=worker.example.com&epd=yes&domainSources=default&ipSources=unknown&target=sing-box&ex=yes")
                 .header(header::HOST, "sub.example.com")
                 .body(Body::empty())
                 .unwrap(),
