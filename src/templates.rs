@@ -367,7 +367,8 @@ mod tests {
                     );
                 }
             }
-            let uses = group["use"].as_array().unwrap_or(&Vec::new());
+            let empty = Vec::new();
+            let uses = group["use"].as_array().unwrap_or(&empty);
             assert!(
                 group["proxies"].as_array().is_some() || !uses.is_empty(),
                 "分组既无成员也无 provider 引用"
