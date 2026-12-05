@@ -4,9 +4,9 @@ use crate::{
     config::Config,
     error::{AppError, AppResult},
     fetch::{Fetcher, decode_text},
-    options::{Options, expand_obfuscated_query},
+    options::{Options, Target, expand_obfuscated_query},
     sources::{Sources, parse_address_text},
-    subscription, web,
+    subscription, templates, web,
 };
 use axum::{
     Router,
@@ -268,7 +268,24 @@ async fn subscription(
     }
     let worker_domain = request_domain(&headers)?;
     let query = expand_obfuscated_query(uri.query().unwrap_or_default())?;
+    let user = id.clone();
     let options = Options::parse(&query, worker_domain, id, &state.config)?;
+    if let Some(template) = options.template.clone() {
+        let root = template_root(&headers, &state.config, &user, &query)?;
+        let (body, content_type) = if matches!(options.target, Target::Loon) {
+            (
+                templates::render_loon(&template, &root)?,
+                "text/plain; charset=utf-8",
+            )
+        } else {
+            let sep = if root.contains('?') { '&' } else { '?' };
+            (
+                templates::render_clash(&template, &format!("{root}{sep}target=providers"))?,
+                "text/yaml; charset=utf-8",
+            )
+        };
+        return Ok(subscription_response(body, content_type));
+    }
     let sources = state.sources.load(&options).await;
     let generated = subscription::generate(&options, &sources, state.config.max_nodes);
     if generated.truncated {
@@ -278,6 +295,10 @@ async fn subscription(
         );
     }
     let (body, content_type) = subscription::render(&generated.nodes, options.target)?;
+    Ok(subscription_response(body, content_type))
+}
+
+fn subscription_response(body: String, content_type: &'static str) -> Response {
     let mut response = (
         StatusCode::OK,
         [
@@ -294,7 +315,37 @@ async fn subscription(
         header::CONTENT_DISPOSITION,
         header::HeaderValue::from_static("inline"),
     );
-    Ok(response)
+    response
+}
+
+/// 模板里的 provider 必须指回本服务的节点接口，所以要从当前请求还原出绝对地址。
+fn template_root(
+    headers: &HeaderMap,
+    config: &Config,
+    user: &str,
+    query: &str,
+) -> AppResult<String> {
+    request_domain(headers)?;
+    let host = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(|| AppError::bad_request("缺少 Host 请求头"))?;
+    let plain = query
+        .split('&')
+        .filter(|pair| {
+            !pair.is_empty()
+                && !pair
+                    .split('=')
+                    .next()
+                    .is_some_and(|key| key == "tpl" || key == "target")
+        })
+        .collect::<Vec<_>>()
+        .join("&");
+    let mark = if plain.is_empty() { "" } else { "?" };
+    Ok(format!(
+        "http://{host}{}{user}/sub{mark}{plain}",
+        config.base_path
+    ))
 }
 
 async fn health() -> Response {

@@ -8,5 +8,6 @@ pub mod fetch;
 pub mod options;
 pub mod sources;
 pub mod subscription;
+pub mod templates;
 pub mod update;
 pub mod web;

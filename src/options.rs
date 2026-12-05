@@ -78,6 +78,7 @@ pub enum Target {
     Quantumult,
     SingBox,
     Loon,
+    Providers,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -214,6 +215,7 @@ pub struct Options {
     pub grpc_mode: String,
     pub grpc_port_mode: String,
     pub ech: Option<String>,
+    pub template: Option<String>,
 }
 
 impl Options {
@@ -345,6 +347,7 @@ impl Options {
             "quantumult" | "quanx" => Target::Quantumult,
             "sing-box" | "singbox" => Target::SingBox,
             "loon" => Target::Loon,
+            "providers" => Target::Providers,
             _ => Target::Base64,
         };
         let ech = if ech_enabled {
@@ -397,6 +400,11 @@ impl Options {
             port_mode,
             port_encrypted_only,
             vless_version: config.vless_version.clone(),
+            template: match get("tpl") {
+                None => None,
+                Some(value) if crate::templates::exists(value) => Some(value.to_string()),
+                Some(_) => return Err(AppError::bad_request("订阅模板不存在")),
+            },
             transport: if yes_or("eg", false) {
                 Transport::Grpc
             } else if yes_or("ex", false) {

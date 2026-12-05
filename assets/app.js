@@ -251,6 +251,22 @@
             document.body.removeChild(textarea);
         }
 
+        function renderTemplateOptions() {
+            const meta = document.querySelector('meta[name="template-options"]');
+            let list = [];
+            try { list = JSON.parse(meta ? meta.content : '[]'); } catch (error) { list = []; }
+            ['clashTemplate', 'loonTemplate'].forEach(function (id) {
+                const select = document.getElementById(id);
+                if (!select) return;
+                list.forEach(function (item) {
+                    const option = document.createElement('option');
+                    option.value = item.key;
+                    option.textContent = item.key;
+                    select.appendChild(option);
+                });
+            });
+        }
+
         function syncObfuscateSwitch() {
             const meta = document.querySelector('meta[name="obfuscate-sub"]');
             let enabled = !meta || meta.content !== 'false';
@@ -297,6 +313,7 @@
         // 页面加载完成后初始化
         window.addEventListener('load', function () {
             renderSourceOptions();
+            renderTemplateOptions();
             applyDefaultSources();
             syncObfuscateSwitch();
             let savedPage = 'home';
@@ -1139,6 +1156,11 @@
                 finalUrl = converter.toString();
             } else if (NATIVE_TARGETS[clientType]) {
                 finalUrl = subscriptionUrl + '&target=' + NATIVE_TARGETS[clientType];
+                const tplEl = clientType === 'clash'
+                    ? document.getElementById('clashTemplate')
+                    : (clientType === 'loon' ? document.getElementById('loonTemplate') : null);
+                const tpl = tplEl ? tplEl.value : '';
+                if (tpl) finalUrl += '&tpl=' + encodeURIComponent(tpl);
             } else {
                 alert(displayName + ' 暂无本服务原生输出格式；如需使用请在设置里打开「使用第三方订阅转换后端」');
                 return;

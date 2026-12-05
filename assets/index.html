@@ -13,6 +13,7 @@
     <meta name="ip-source-options" content="__IP_SOURCE_OPTIONS__">
     <meta name="password-enabled" content="__PASSWORD_ENABLED__">
     <meta name="obfuscate-sub" content="__OBFUSCATE_ENABLED__">
+    <meta name="template-options" content="__TEMPLATE_OPTIONS__">
     <title>CF VPS 订阅</title>
     <link rel="stylesheet" href="assets/app.css">
 </head>
@@ -170,6 +171,22 @@
                         <input type="checkbox" id="ispMobile" checked hidden>
                         <input type="checkbox" id="ispUnicom" checked hidden>
                         <input type="checkbox" id="ispTelecom" checked hidden>
+                    </div>
+                </div>
+
+                <div class="settings-section">
+                    <div class="form-group">
+                        <label for="clashTemplate">Clash 模板（仅直连本服务时生效）</label>
+                        <select id="clashTemplate">
+                            <option value="">不使用模板：只输出节点和单个 PROXY 分组</option>
+                        </select>
+                        <small class="field-help">选择后服务端输出 proxy-providers 与 rule-providers，节点归组和分流规则由客户端自行下载筛选，不经过任何第三方。</small>
+                    </div>
+                    <div class="form-group">
+                        <label for="loonTemplate">Loon 模板（仅直连本服务时生效）</label>
+                        <select id="loonTemplate">
+                            <option value="">不使用模板：只输出节点和自动选择/故障转移/负载均衡</option>
+                        </select>
                     </div>
                 </div>
 

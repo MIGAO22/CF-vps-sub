@@ -514,11 +514,12 @@ pub fn render(nodes: &[Node], target: Target) -> AppResult<(String, &'static str
         Target::Surge => Ok((render_surge(nodes), "text/plain; charset=utf-8")),
         Target::SingBox => Ok((render_singbox(nodes)?, "application/json; charset=utf-8")),
         Target::Loon => Ok((render_loon(nodes)?, "text/plain; charset=utf-8")),
+        Target::Providers => Ok((render_providers(nodes)?, "text/yaml; charset=utf-8")),
     }
 }
 
 /// Loon 用逗号分隔字段，`|` 是否需要转义官方文档没写，两者一律换掉以免解析错位。
-fn loon_name(name: &str) -> String {
+pub(crate) fn loon_name(name: &str) -> String {
     let cleaned: String = name
         .chars()
         .filter(|ch| *ch != '"' && !ch.is_control())
@@ -724,7 +725,7 @@ fn render_singbox(nodes: &[Node]) -> AppResult<String> {
     serde_json::to_string_pretty(&config).map_err(crate::error::AppError::internal)
 }
 
-fn render_clash(nodes: &[Node]) -> AppResult<String> {
+fn clash_proxies(nodes: &[Node]) -> (Vec<YamlValue>, Vec<String>) {
     let names = unique_names(nodes.iter().map(|node| node.name.as_str()));
     let mut proxies = Vec::new();
     for (node, name) in nodes.iter().zip(&names) {
@@ -800,7 +801,26 @@ fn render_clash(nodes: &[Node]) -> AppResult<String> {
         }
         proxies.push(YamlValue::Mapping(proxy));
     }
+    (proxies, names)
+}
 
+/// mihomo 的 proxy-providers 只吃 `proxies:` YAML，不解析订阅链接列表。
+fn render_providers(nodes: &[Node]) -> AppResult<String> {
+    let (proxies, _) = clash_proxies(nodes);
+    let mut config = Mapping::new();
+    config.insert(
+        YamlValue::String("proxies".into()),
+        YamlValue::Sequence(proxies),
+    );
+    let mut yaml = serde_yaml::to_string(&config).map_err(crate::error::AppError::internal)?;
+    if yaml.starts_with("---\n") {
+        yaml = yaml.replacen("---\n", "", 1);
+    }
+    Ok(yaml)
+}
+
+fn render_clash(nodes: &[Node]) -> AppResult<String> {
+    let (proxies, names) = clash_proxies(nodes);
     let mut config = Mapping::new();
     insert(&mut config, "port", 7890);
     insert(&mut config, "socks-port", 7891);
@@ -1034,6 +1054,7 @@ mod tests {
             grpc_mode: "gun".into(),
             grpc_port_mode: "443".into(),
             ech: None,
+            template: None,
         }
     }
 
