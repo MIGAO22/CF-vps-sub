@@ -222,11 +222,11 @@
                     <div class="list-item" data-action="toggleSwitch" data-args="[&quot;switchObfuscate&quot;]">
                         <div>
                             <div class="list-item-label">链接参数混淆</div>
-                            <div class="list-item-description">开启后生成的链接形如 <code>/sub?s=&lt;编码串&gt;</code>，域名、路径、IP 来源不再明文出现在链接、浏览器历史和转换后端的日志里</div>
+                            <div class="list-item-description">仅对交给第三方转换后端的链接生效：把 domain、path、ipSources 收拢成 <code>/sub?s=&lt;编码串&gt;</code>，不让它们以可读形式出现在第三方日志里。直连本服务的链接始终明文，便于阅读和手改</div>
                         </div>
                         <div class="switch" id="switchObfuscate"></div>
                     </div>
-                    <p class="settings-help">节点内容仍是标准 Base64，v2rayN、Clash、Stash、Shadowrocket 等客户端照常导入；之前保存的明文参数链接继续有效。此项只改变链接写法，替代方案是给服务套上 HTTPS（菜单 14 或复用现有 nginx）。</p>
+                    <p class="settings-help">这是编码不是加密——一次 base64 解码即可还原，它不构成对转换器运营者或抓包者的防护，只是不让参数以明文形态留在对方的访问日志里。要真正不让第三方拿到内容就关掉下一条；要防抓包得给服务套 TLS。服务端仍接受明文参数链接，已发出去的旧链接不受影响。</p>
                     <div class="settings-row"><span>服务端默认</span><strong>__OBFUSCATE_SUB__</strong></div>
                 </div>
 

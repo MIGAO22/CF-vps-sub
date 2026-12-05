@@ -1067,10 +1067,6 @@
                 subscriptionUrl += `&path=${encodeURIComponent(customPath)}`;
             }
 
-            if (switches.switchObfuscate) {
-                subscriptionUrl = obfuscateSubscriptionUrl(subscriptionUrl);
-            }
-
             let finalUrl = subscriptionUrl;
             let schemeUrl = '';
             let displayName = clientName || '';
@@ -1111,41 +1107,42 @@
                     });
                 }
             } else {
-                const nativeTarget = NATIVE_TARGETS[clientType];
-                if (nativeTarget) {
-                    finalUrl = subscriptionUrl + '&target=' + nativeTarget;
-                } else if (!switches.switchConverter) {
-                    alert(displayName + ' 暂无本服务原生输出格式；如需使用请在设置里打开「使用第三方订阅转换后端」');
+                if (switches.switchConverter) {
+                // 显式打开第三方时才走转换后端，此时才需要混淆参数
+                const customConvertUrl = document.getElementById('customConvertUrl')?.value.trim();
+                const converterUrl = customConvertUrl || SUB_CONVERTER_URL;
+                if (!/^https?:\/\//i.test(converterUrl)) {
+                    alert('订阅转换地址必须以 http:// 或 https:// 开头');
                     return;
-                } else {
-                    // 使用自定义订阅转换地址（如果用户填写了的话）
-                    const customConvertUrl = document.getElementById('customConvertUrl')?.value.trim();
-                    const converterUrl = customConvertUrl || SUB_CONVERTER_URL;
-                    if (!/^https?:\/\//i.test(converterUrl)) {
-                        alert('订阅转换地址必须以 http:// 或 https:// 开头');
-                        return;
-                    }
-                    let converter;
-                    try {
-                        converter = new URL(converterUrl);
-                    } catch (error) {
-                        alert('订阅转换地址无效');
-                        return;
-                    }
-                    converter.searchParams.set('target', clientType);
-                    converter.searchParams.set('url', subscriptionUrl);
-                    converter.searchParams.set('insert', 'false');
-                    converter.searchParams.set('emoji', 'true');
-                    converter.searchParams.set('list', 'false');
-                    converter.searchParams.set('xudp', 'false');
-                    converter.searchParams.set('udp', 'false');
-                    converter.searchParams.set('tfo', 'false');
-                    converter.searchParams.set('expand', 'true');
-                    converter.searchParams.set('scv', 'false');
-                    converter.searchParams.set('fdn', 'false');
-                    converter.searchParams.set('new_name', 'true');
-                    finalUrl = converter.toString();
                 }
+                let converter;
+                try {
+                    converter = new URL(converterUrl);
+                } catch (error) {
+                    alert('订阅转换地址无效');
+                    return;
+                }
+                converter.searchParams.set('target', clientType);
+                converter.searchParams.set('url', switches.switchObfuscate
+                    ? obfuscateSubscriptionUrl(subscriptionUrl)
+                    : subscriptionUrl);
+                converter.searchParams.set('insert', 'false');
+                converter.searchParams.set('emoji', 'true');
+                converter.searchParams.set('list', 'false');
+                converter.searchParams.set('xudp', 'false');
+                converter.searchParams.set('udp', 'false');
+                converter.searchParams.set('tfo', 'false');
+                converter.searchParams.set('expand', 'true');
+                converter.searchParams.set('scv', 'false');
+                converter.searchParams.set('fdn', 'false');
+                converter.searchParams.set('new_name', 'true');
+                finalUrl = converter.toString();
+            } else if (NATIVE_TARGETS[clientType]) {
+                finalUrl = subscriptionUrl + '&target=' + NATIVE_TARGETS[clientType];
+            } else {
+                alert(displayName + ' 暂无本服务原生输出格式；如需使用请在设置里打开「使用第三方订阅转换后端」');
+                return;
+            }
 
                 const urlElement = document.getElementById('clientSubscriptionUrl');
                 urlElement.textContent = finalUrl;
