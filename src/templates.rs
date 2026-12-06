@@ -164,7 +164,7 @@ fn rule_providers(order: &[usize]) -> (Mapping, HashMap<usize, String>) {
 }
 
 /// 目录里第 index 个规则集的下载地址。
-pub fn rule_url(index: usize) -> Option<&str> {
+pub fn rule_url(index: usize) -> Option<&'static str> {
     catalog().urls.get(index).map(String::as_str)
 }
 

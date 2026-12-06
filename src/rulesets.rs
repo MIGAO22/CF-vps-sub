@@ -1,4 +1,5 @@
 use crate::fetch::Fetcher;
+use futures_util::StreamExt;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
