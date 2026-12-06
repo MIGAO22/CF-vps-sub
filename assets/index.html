@@ -184,7 +184,7 @@
                                 __CLASH_TEMPLATE_OPTIONS__
                             </select>
                         </div>
-                        <small class="field-help">选后由本服务直接输出分组和分流，全程不经过第三方。默认按旧版全内联格式生成，首次拉取即有节点；设置页打开「新版订阅格式」后才改用 proxy-providers。仅在关闭「使用第三方订阅转换」时生效。</small>
+                        <small class="field-help">选后由本服务直接输出分组和分流，全程不经过第三方。默认按旧版全内联格式生成，首次拉取即有节点；设置页打开「新版订阅格式」后才改用 proxy-providers。只要选了模板，生成的链接就固定由本服务输出，即使「使用第三方订阅转换」处于打开状态。</small>
                     </div>
                     <div class="form-group">
                         <label for="loonTemplate">Loon 模板</label>
@@ -259,7 +259,7 @@
                     <div class="list-item" data-action="toggleSwitch" data-args="[&quot;switchConverter&quot;]">
                         <div>
                             <div class="list-item-label">使用第三方订阅转换后端</div>
-                            <div class="list-item-description">默认关闭：所有客户端链接都指向本服务，由 VPS 输出对应格式，第三方拿不到你的 UUID 和节点列表。打开后才按「自定义订阅转换地址」生成链接</div>
+                            <div class="list-item-description">默认关闭：所有客户端链接都指向本服务，由 VPS 输出对应格式，第三方拿不到你的 UUID 和节点列表。打开后才按「自定义订阅转换地址」生成链接，但已选模板的 Clash / mihomo 与 Loon 链接仍走本服务，因为第三方转换器无法套用这里的模板</div>
                         </div>
                         <div class="switch" id="switchConverter"></div>
                     </div>

@@ -268,6 +268,83 @@
             });
         }
 
+        // 原生下拉的弹出面板无法跟随页面样式，脚本可用时换成同一套玻璃质感的面板
+        function enhanceTemplatePickers() {
+            document.documentElement.classList.add('js-pickers');
+            ['clashTemplate', 'loonTemplate'].forEach(function (id) {
+                const select = document.getElementById(id);
+                if (!select || select.dataset.enhanced) return;
+                select.dataset.enhanced = '1';
+                const wrap = select.parentNode;
+
+                const picker = document.createElement('div');
+                picker.className = 'picker';
+                const trigger = document.createElement('button');
+                trigger.type = 'button';
+                trigger.className = 'picker-trigger';
+                trigger.setAttribute('aria-haspopup', 'listbox');
+                trigger.setAttribute('aria-expanded', 'false');
+                const panel = document.createElement('div');
+                panel.className = 'picker-panel';
+                panel.setAttribute('role', 'listbox');
+
+                function sync() {
+                    const index = select.selectedIndex;
+                    const current = select.options[index];
+                    trigger.textContent = current ? current.textContent : '';
+                    trigger.title = trigger.textContent;
+                    Array.prototype.forEach.call(panel.children, function (item, position) {
+                        item.setAttribute('aria-selected', position === index ? 'true' : 'false');
+                    });
+                }
+
+                function choose(index) {
+                    select.selectedIndex = index;
+                    try { select.dispatchEvent(new Event('change', { bubbles: true })); } catch (error) {}
+                    sync();
+                }
+
+                function close() {
+                    picker.classList.remove('open');
+                    trigger.setAttribute('aria-expanded', 'false');
+                }
+
+                Array.prototype.forEach.call(select.options, function (option, index) {
+                    const item = document.createElement('div');
+                    item.className = 'picker-option';
+                    item.setAttribute('role', 'option');
+                    item.textContent = option.textContent;
+                    item.addEventListener('click', function () {
+                        choose(index);
+                        close();
+                        trigger.focus();
+                    });
+                    panel.appendChild(item);
+                });
+
+                trigger.addEventListener('click', function () {
+                    const open = picker.classList.toggle('open');
+                    trigger.setAttribute('aria-expanded', open ? 'true' : 'false');
+                });
+                trigger.addEventListener('keydown', function (event) {
+                    if (event.key === 'Escape') { close(); return; }
+                    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                        event.preventDefault();
+                        const next = select.selectedIndex + (event.key === 'ArrowDown' ? 1 : -1);
+                        if (next >= 0 && next < select.options.length) choose(next);
+                    }
+                });
+                document.addEventListener('click', function (event) {
+                    if (!picker.contains(event.target)) close();
+                });
+
+                picker.appendChild(trigger);
+                picker.appendChild(panel);
+                wrap.appendChild(picker);
+                sync();
+            });
+        }
+
         function syncObfuscateSwitch() {
             const meta = document.querySelector('meta[name="obfuscate-sub"]');
             let enabled = !meta || meta.content !== 'false';
@@ -325,6 +402,7 @@
         window.addEventListener('load', function () {
             renderSourceOptions();
             initTemplateSelects();
+            enhanceTemplatePickers();
             applyDefaultSources();
             syncObfuscateSwitch();
             let savedPage = 'home';
@@ -1139,7 +1217,16 @@
                     });
                 }
             } else {
-                if (switches.switchConverter) {
+                const tplEl = clientType === 'clash'
+                    ? document.getElementById('clashTemplate')
+                    : (clientType === 'loon' ? document.getElementById('loonTemplate') : null);
+                const chosenTemplate = tplEl ? tplEl.value : '';
+                if (chosenTemplate && NATIVE_TARGETS[clientType]) {
+                    // 选了模板就必须带模板配置：第三方转换器拿不到本服务的模板，模板优先走原生输出
+                    finalUrl = subscriptionUrl + '&target=' + NATIVE_TARGETS[clientType]
+                        + '&tpl=' + encodeURIComponent(chosenTemplate)
+                        + '&fmt=' + (switches.switchTplModern ? 'new' : 'old');
+                } else if (switches.switchConverter) {
                 // 显式打开第三方时才走转换后端，此时才需要混淆参数
                 const customConvertUrl = document.getElementById('customConvertUrl')?.value.trim();
                 const converterUrl = customConvertUrl || SUB_CONVERTER_URL;
@@ -1169,17 +1256,9 @@
                 converter.searchParams.set('fdn', 'false');
                 converter.searchParams.set('new_name', 'true');
                 finalUrl = converter.toString();
-            } else if (NATIVE_TARGETS[clientType]) {
-                finalUrl = subscriptionUrl + '&target=' + NATIVE_TARGETS[clientType];
-                const tplEl = clientType === 'clash'
-                    ? document.getElementById('clashTemplate')
-                    : (clientType === 'loon' ? document.getElementById('loonTemplate') : null);
-                const tpl = tplEl ? tplEl.value : '';
-                if (tpl) {
-                    finalUrl += '&tpl=' + encodeURIComponent(tpl)
-                        + '&fmt=' + (switches.switchTplModern ? 'new' : 'old');
-                }
-            } else {
+                } else if (NATIVE_TARGETS[clientType]) {
+                    finalUrl = subscriptionUrl + '&target=' + NATIVE_TARGETS[clientType];
+                } else {
                 alert(displayName + ' 暂无本服务原生输出格式；如需使用请在设置里打开「使用第三方订阅转换后端」');
                 return;
             }
