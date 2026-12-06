@@ -1,5 +1,4 @@
 use crate::error::{AppError, AppResult};
-use crate::options::{Protocol, Transport};
 use crate::subscription::{Node, clash_proxies, loon_name, loon_proxies};
 use serde::Deserialize;
 use serde_yaml::{Mapping, Value as YamlValue};
@@ -596,6 +595,7 @@ pub fn render_loon(key: &str, sub_url: &str, nodes: &[Node], modern: bool) -> Ap
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::options::{Protocol, Transport};
 
     #[test]
     fn options_carry_chinese_labels_and_real_counts() {
@@ -807,7 +807,10 @@ mod tests {
             .skip(1)
             .take_while(|line| line.contains(" = "))
         {
-            let members = line.splitn(2, " = ").nth(1).unwrap_or_default();
+            let members = line
+                .split_once(" = ")
+                .map(|pair| pair.1)
+                .unwrap_or_default();
             let mut parts = members.split(',');
             let kind = parts.next().unwrap_or_default();
             assert!(
