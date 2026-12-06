@@ -107,7 +107,9 @@ async fn home_is_localized_and_has_security_headers() {
     assert!(body.contains("id=\"switchObfuscate\""));
     assert!(body.contains("id=\"switchConverter\""));
     assert!(body.contains("id=\"switchTplModern\""));
-    assert!(body.contains("name=\"template-modern\""));
+    assert!(body.contains("name=\"template-modern\" content=\"false\""));
+    assert!(!body.contains("__TEMPLATE_MODERN__"));
+    assert!(!body.contains("__TEMPLATE_FORMAT__"));
     assert!(!body.contains("switchNative"));
     assert!(body.contains("https://convert.example/sub?x=1&amp;y=2"));
     assert!(!body.contains("onclick="));
