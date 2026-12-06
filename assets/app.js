@@ -251,22 +251,16 @@
             document.body.removeChild(textarea);
         }
 
-        function renderTemplateOptions() {
-            const meta = document.querySelector('meta[name="template-options"]');
-            let list = [];
-            try { list = JSON.parse(meta ? meta.content : '[]'); } catch (error) { list = []; }
+        // 选项由服务端渲染进 HTML，这里只恢复上次选中的模板并记住变更
+        function initTemplateSelects() {
             ['clashTemplate', 'loonTemplate'].forEach(function (id) {
                 const select = document.getElementById(id);
                 if (!select) return;
-                list.forEach(function (item) {
-                    const option = document.createElement('option');
-                    option.value = item.key;
-                    option.textContent = item.label || item.key;
-                    select.appendChild(option);
-                });
                 try {
                     const saved = localStorage.getItem(id);
-                    if (saved && list.some(function (i) { return i.key === saved; })) select.value = saved;
+                    if (saved && Array.prototype.some.call(select.options, function (option) {
+                        return option.value === saved;
+                    })) select.value = saved;
                 } catch (error) {}
                 select.addEventListener('change', function () {
                     try { localStorage.setItem(id, select.value); } catch (error) {}
@@ -330,7 +324,7 @@
         // 页面加载完成后初始化
         window.addEventListener('load', function () {
             renderSourceOptions();
-            renderTemplateOptions();
+            initTemplateSelects();
             applyDefaultSources();
             syncObfuscateSwitch();
             let savedPage = 'home';

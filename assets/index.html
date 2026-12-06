@@ -13,7 +13,6 @@
     <meta name="ip-source-options" content="__IP_SOURCE_OPTIONS__">
     <meta name="password-enabled" content="__PASSWORD_ENABLED__">
     <meta name="obfuscate-sub" content="__OBFUSCATE_ENABLED__">
-    <meta name="template-options" content="__TEMPLATE_OPTIONS__">
     <meta name="template-modern" content="__TEMPLATE_MODERN__">
     <title>CF VPS 订阅</title>
     <link rel="stylesheet" href="assets/app.css">
@@ -181,7 +180,8 @@
                         <label for="clashTemplate">Clash / mihomo 模板</label>
                         <div class="select-wrap">
                             <select id="clashTemplate">
-                                <option value="">不使用模板：只输出节点和单个 PROXY 分组</option>
+                                <option value="">不使用模板（仅节点 + PROXY 分组）</option>
+                                __CLASH_TEMPLATE_OPTIONS__
                             </select>
                         </div>
                         <small class="field-help">选后由本服务直接输出分组和分流，全程不经过第三方。默认按旧版全内联格式生成，首次拉取即有节点；设置页打开「新版订阅格式」后才改用 proxy-providers。仅在关闭「使用第三方订阅转换」时生效。</small>
@@ -190,7 +190,8 @@
                         <label for="loonTemplate">Loon 模板</label>
                         <div class="select-wrap">
                             <select id="loonTemplate">
-                                <option value="">不使用模板：只输出节点和自动选择/故障转移/负载均衡</option>
+                                <option value="">不使用模板（仅节点 + 3 个默认分组）</option>
+                                __LOON_TEMPLATE_OPTIONS__
                             </select>
                         </div>
                     </div>

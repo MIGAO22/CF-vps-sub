@@ -61,18 +61,8 @@ pub fn home_page(config: &Config, password_enabled: bool, csrf_token: &str) -> S
                 "关闭"
             },
         )
-        .replace(
-            "__TEMPLATE_OPTIONS__",
-            &escape_attribute(
-                &serde_json::to_string(
-                    &crate::templates::options()
-                        .into_iter()
-                        .map(|(key, shown)| serde_json::json!({ "key": key, "label": shown }))
-                        .collect::<Vec<_>>(),
-                )
-                .unwrap_or_else(|_| "[]".to_string()),
-            ),
-        )
+        .replace("__CLASH_TEMPLATE_OPTIONS__", &template_option_markup())
+        .replace("__LOON_TEMPLATE_OPTIONS__", &template_option_markup())
         .replace(
             "__TEMPLATE_MODERN__",
             if config.template_modern {
@@ -210,6 +200,21 @@ pub fn redirect(location: &str) -> Response {
 
 pub fn header_text(headers: &HeaderMap, name: header::HeaderName) -> Option<&str> {
     headers.get(name).and_then(|value| value.to_str().ok())
+}
+
+/// 模板下拉的选项由服务端直接写进 HTML：靠 JS 注入的话，不执行脚本的浏览器就只剩「不使用模板」一项。
+fn template_option_markup() -> String {
+    crate::templates::options()
+        .into_iter()
+        .map(|(key, shown)| {
+            format!(
+                "<option value=\"{}\">{}</option>",
+                escape_attribute(&key),
+                html_escape::encode_text(&shown)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("")
 }
 
 fn escape_attribute(value: &str) -> String {

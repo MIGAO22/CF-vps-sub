@@ -97,7 +97,7 @@ pub fn options() -> Vec<(String, String)> {
             (
                 t.key.clone(),
                 format!(
-                    "{} · {} 个分组 / {} 条分流",
+                    "{} {}组/{}规则",
                     label(&t.key),
                     t.groups.len(),
                     remote + t.rules.iter().filter(|r| r.l.is_some()).count()
@@ -606,7 +606,7 @@ mod tests {
             .find(|(k, _)| k == "ACL4SSR_Online_Full")
             .unwrap();
         assert!(full.1.contains("全量分组版"), "{}", full.1);
-        assert!(full.1.contains(" 个分组 / "), "{}", full.1);
+        assert!(full.1.contains("组/"), "{}", full.1);
         assert!(
             list.iter().all(|(_, shown)| !shown.contains("ACL4SSR_")),
             "不应把原始文件名交给用户"

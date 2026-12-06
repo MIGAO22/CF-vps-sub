@@ -108,6 +108,14 @@ async fn home_is_localized_and_has_security_headers() {
     assert!(body.contains("id=\"switchConverter\""));
     assert!(body.contains("id=\"switchTplModern\""));
     assert!(body.contains("name=\"template-modern\" content=\"false\""));
+    assert_eq!(
+        body.matches("<option value=\"ACL4SSR").count(),
+        40,
+        "两套下拉各 20 个模板选项"
+    );
+    assert!(!body.contains("__CLASH_TEMPLATE_OPTIONS__"));
+    assert!(!body.contains("__LOON_TEMPLATE_OPTIONS__"));
+    assert!(body.contains("name=\"template-modern\" content=\"false\""));
     assert!(!body.contains("__TEMPLATE_MODERN__"));
     assert!(!body.contains("__TEMPLATE_FORMAT__"));
     assert!(!body.contains("switchNative"));
