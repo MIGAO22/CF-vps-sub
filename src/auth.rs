@@ -304,6 +304,7 @@ mod tests {
             require_auth_sub: false,
             obfuscate_subscription: true,
             template_modern: false,
+            ruleset_inline: false,
             trust_proxy: false,
             allow_legacy_sources: true,
             base_path: String::new(),

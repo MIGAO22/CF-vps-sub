@@ -64,6 +64,22 @@ pub fn home_page(config: &Config, password_enabled: bool, csrf_token: &str) -> S
         .replace("__CLASH_TEMPLATE_OPTIONS__", &template_option_markup())
         .replace("__LOON_TEMPLATE_OPTIONS__", &template_option_markup())
         .replace(
+            "__RULESET_INLINE__",
+            if config.ruleset_inline {
+                "true"
+            } else {
+                "false"
+            },
+        )
+        .replace(
+            "__RULESET_MODE__",
+            if config.ruleset_inline {
+                "开启"
+            } else {
+                "关闭"
+            },
+        )
+        .replace(
             "__TEMPLATE_MODERN__",
             if config.template_modern {
                 "true"

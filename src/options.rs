@@ -218,6 +218,8 @@ pub struct Options {
     pub template: Option<String>,
     /// 未指定时由服务端 CF_SUB_TEMPLATE_FORMAT 决定
     pub template_modern: Option<bool>,
+    /// 未指定时由服务端 CF_SUB_INLINE_RULESETS 决定
+    pub ruleset_inline: Option<bool>,
 }
 
 impl Options {
@@ -425,6 +427,20 @@ impl Options {
                     ));
                 }
             },
+            ruleset_inline: match get("rs").map(|value| value.to_ascii_lowercase()) {
+                None => None,
+                Some(value) if matches!(value.as_str(), "inline" | "yes" | "1" | "true") => {
+                    Some(true)
+                }
+                Some(value) if matches!(value.as_str(), "none" | "no" | "0" | "false") => {
+                    Some(false)
+                }
+                Some(_) => {
+                    return Err(AppError::bad_request(
+                        "规则集参数只支持 rs=inline 或 rs=none",
+                    ));
+                }
+            },
             transport: if yes_or("eg", false) {
                 Transport::Grpc
             } else if yes_or("ex", false) {
@@ -507,6 +523,7 @@ mod tests {
             require_auth_sub: false,
             obfuscate_subscription: true,
             template_modern: false,
+            ruleset_inline: false,
             trust_proxy: false,
             allow_legacy_sources: true,
             base_path: String::new(),

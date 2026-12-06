@@ -228,6 +228,7 @@ curl 'https://your-vps.example.com/11111111-2222-3333-4444-555555555555/sub?doma
 - `CF_SUB_REQUIRE_AUTH_SUB`：是否要求订阅也登录。
 - `CF_SUB_OBFUSCATE_SUB`：订阅混淆的服务端默认值，默认 `true`；只决定页面生成的链接写法，服务端两种形式都接受。
 - `CF_SUB_TEMPLATE_FORMAT`：模板订阅的服务端默认格式，默认 `false`（全内联，兼容所有客户端）；`true` 才用 proxy-providers。页面开关和链接上的 `fmt=new|old` 都能覆盖它。
+- `CF_SUB_INLINE_RULESETS`：旧格式是否内联远程规则集，默认 `false`；`true` 时由 VPS 抓取公开规则文件展开成 `rules:`，链接上的 `rs=inline|none` 可覆盖。
 - `CF_SUB_MAX_NODES`：最终节点上限，默认 5000。
 - `CF_SUB_MAX_SOURCE_ENTRIES`：所有 IP 源合计条目上限，默认 5000。
 - `CF_SUB_UPSTREAM_TIMEOUT_SECS`：单次上游请求超时，默认 6 秒。

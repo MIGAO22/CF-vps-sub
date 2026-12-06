@@ -14,6 +14,7 @@
     <meta name="password-enabled" content="__PASSWORD_ENABLED__">
     <meta name="obfuscate-sub" content="__OBFUSCATE_ENABLED__">
     <meta name="template-modern" content="__TEMPLATE_MODERN__">
+    <meta name="ruleset-inline" content="__RULESET_INLINE__">
     <title>CF VPS 订阅</title>
     <link rel="stylesheet" href="assets/app.css">
 </head>
@@ -277,6 +278,19 @@
                     </div>
                     <p class="settings-help">只影响首页选了「订阅模板」的 Clash / mihomo 与 Loon 链接；不选模板的原生输出本来就是全内联格式。关闭时不引用远程规则集，分流只保留模板自带的内联规则和兜底 MATCH，所以细粒度站点分流会比新版格式少。</p>
                     <div class="settings-row"><span>服务端默认</span><strong>__TEMPLATE_FORMAT__</strong></div>
+                </div>
+
+                <div class="settings-section">
+                    <h2 class="section-title">完整分流（规则集内联）</h2>
+                    <div class="list-item" data-action="toggleSwitch" data-args="[&quot;switchRsInline&quot;]">
+                        <div>
+                            <div class="list-item-label">由本服务抓取规则集并内联</div>
+                            <div class="list-item-description">仅在关闭「新版订阅格式」时生效。默认关闭：旧格式只带模板自带的内联规则和兜底 MATCH。打开后 VPS 会抓取模板引用的公开规则集，展开成规则一起写进配置，客户端一次请求就拿到完整分流</div>
+                        </div>
+                        <div class="switch" id="switchRsInline"></div>
+                    </div>
+                    <p class="settings-help">抓取的是 raw.githubusercontent.com 上的公开规则文件，请求里不含你的域名、UUID 或节点，因此不会把订阅信息交给第三方；被摘出链路的是订阅转换器。代价是配置体积明显变大（可达数 MB）、首次生成要多等抓取时间，结果在服务端缓存 6 小时。单个规则集抓不到时只跳过它的分流条件，不影响节点和其它规则。</p>
+                    <div class="settings-row"><span>服务端默认</span><strong>__RULESET_MODE__</strong></div>
                 </div>
 
                 <div class="settings-section">

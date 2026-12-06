@@ -5,6 +5,7 @@ use crate::{
     error::{AppError, AppResult},
     fetch::{Fetcher, decode_text},
     options::{Options, Target, expand_obfuscated_query},
+    rulesets::{self, RuleSets},
     sources::{Sources, parse_address_text},
     subscription, templates, web,
 };
@@ -30,6 +31,7 @@ pub struct AppState {
     pub sources: Sources,
     pub auth: Auth,
     pub update_checker: UpdateChecker,
+    pub rulesets: RuleSets,
 }
 
 impl AppState {
@@ -37,10 +39,12 @@ impl AppState {
         let fetcher = Fetcher::new(config.upstream_timeout, config.max_response_bytes)?;
         let auth = Auth::new(config.clone())?;
         let update_checker = UpdateChecker::new(fetcher.clone());
+        let rulesets = RuleSets::new(fetcher.clone());
         Ok(Self {
             sources: Sources::new(config.clone(), fetcher.clone()),
             auth,
             update_checker,
+            rulesets,
             config,
             fetcher,
         })
@@ -282,6 +286,19 @@ async fn subscription(
             let sources = state.sources.load(&options).await;
             subscription::generate(&options, &sources, state.config.max_nodes).nodes
         };
+        // 旧格式默认不引用远程规则集；显式开启后由 VPS 抓下来内联，客户端一次请求就拿整体
+        let inline_rules = if modern || matches!(options.target, Target::Loon) {
+            Vec::new()
+        } else if options
+            .ruleset_inline
+            .unwrap_or(state.config.ruleset_inline)
+        {
+            let refs = templates::ruleset_refs(&template)?;
+            let expanded = state.rulesets.inline(&refs).await;
+            rulesets::cap_rules(expanded, rulesets::MAX_INLINE_RULES).0
+        } else {
+            Vec::new()
+        };
         let (body, content_type) = if matches!(options.target, Target::Loon) {
             (
                 templates::render_loon(&template, &root, &nodes, modern)?,
@@ -291,7 +308,7 @@ async fn subscription(
             let sep = if root.contains('?') { '&' } else { '?' };
             let provider_url = format!("{root}{sep}target=providers");
             (
-                templates::render_clash(&template, &provider_url, &nodes, modern)?,
+                templates::render_clash(&template, &provider_url, &nodes, modern, &inline_rules)?,
                 "text/yaml; charset=utf-8",
             )
         };

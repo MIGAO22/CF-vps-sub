@@ -370,6 +370,15 @@
             switches.switchTplModern = modern;
             const modernEl = document.getElementById('switchTplModern');
             if (modernEl) modernEl.classList.toggle('active', modern);
+
+            const rsMeta = document.querySelector('meta[name="ruleset-inline"]');
+            let rsInline = !!(rsMeta && rsMeta.content === 'true');
+            let rsStored = null;
+            try { rsStored = localStorage.getItem('cfSubRsInline'); } catch (error) {}
+            if (rsStored === '1' || rsStored === '0') rsInline = rsStored === '1';
+            switches.switchRsInline = rsInline;
+            const rsEl = document.getElementById('switchRsInline');
+            if (rsEl) rsEl.classList.toggle('active', rsInline);
         }
 
         // 服务端已实现原生输出的客户端类型；不在表里的类型只有打开第三方转换才可用
@@ -450,6 +459,7 @@
             switchObfuscate: true,
             switchConverter: false,
             switchTplModern: false,
+            switchRsInline: false,
             // grpcPortMode 已移至 switches 外部作为字符串状态变量(见下方注释)
         };
 
@@ -759,6 +769,9 @@
             }
             if (id === 'switchTplModern') {
                 try { localStorage.setItem('cfSubTplModern', switches.switchTplModern ? '1' : '0'); } catch (error) {}
+            }
+            if (id === 'switchRsInline') {
+                try { localStorage.setItem('cfSubRsInline', switches.switchRsInline ? '1' : '0'); } catch (error) {}
             }
             if (id === 'switchDomain') {
                 const domainSrcGroup = document.getElementById('domainSourceGroup');
@@ -1225,7 +1238,8 @@
                     // 选了模板就必须带模板配置：第三方转换器拿不到本服务的模板，模板优先走原生输出
                     finalUrl = subscriptionUrl + '&target=' + NATIVE_TARGETS[clientType]
                         + '&tpl=' + encodeURIComponent(chosenTemplate)
-                        + '&fmt=' + (switches.switchTplModern ? 'new' : 'old');
+                        + '&fmt=' + (switches.switchTplModern ? 'new' : 'old')
+                        + '&rs=' + (switches.switchRsInline ? 'inline' : 'none');
                 } else if (switches.switchConverter) {
                 // 显式打开第三方时才走转换后端，此时才需要混淆参数
                 const customConvertUrl = document.getElementById('customConvertUrl')?.value.trim();

@@ -1069,6 +1069,7 @@ mod tests {
             ech: None,
             template: None,
             template_modern: None,
+            ruleset_inline: None,
         }
     }
 

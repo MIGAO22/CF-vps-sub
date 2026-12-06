@@ -163,6 +163,21 @@ fn rule_providers(order: &[usize]) -> (Mapping, HashMap<usize, String>) {
     (out, names)
 }
 
+/// 目录里第 index 个规则集的下载地址。
+pub fn rule_url(index: usize) -> Option<&str> {
+    catalog().urls.get(index).map(String::as_str)
+}
+
+/// 模板引用了哪些规则集、分别导向哪个分组，顺序与模板里的规则顺序一致。
+pub fn ruleset_refs(key: &str) -> AppResult<Vec<(usize, String)>> {
+    let template = lookup(key)?;
+    Ok(template
+        .rules
+        .iter()
+        .filter_map(|rule| rule.p.map(|index| (index, rule.g.clone())))
+        .collect())
+}
+
 fn provider_of(filter: Option<&str>) -> &str {
     filter.unwrap_or(".*")
 }
@@ -187,6 +202,7 @@ fn render_clash_legacy(
     template: &Template,
     proxies: Vec<YamlValue>,
     names: &[String],
+    inline_rules: &[Vec<String>],
 ) -> AppResult<String> {
     let defined: HashSet<String> = template.groups.iter().map(|g| g.n.clone()).collect();
     let matched = |filter: &str| -> Vec<String> {
@@ -237,27 +253,38 @@ fn render_clash_legacy(
         groups.push(YamlValue::Mapping(entry));
     }
 
-    let mut rules: Vec<YamlValue> = template
-        .rules
-        .iter()
-        .filter_map(|rule| match rule.l.as_deref() {
-            Some("FINAL") => Some(text(&format!("MATCH,{}", rule.g))),
-            Some(line) => Some(text(&format!("{line},{}", rule.g))),
-            None => None,
-        })
-        .collect();
-    if !rules
-        .iter()
-        .any(|rule| rule.as_str().is_some_and(|line| line.starts_with("MATCH,")))
-    {
-        let fallback = template
-            .groups
-            .iter()
-            .find(|g| g.t == "select")
-            .map(|g| g.n.clone())
-            .unwrap_or_else(|| "PROXY".to_string());
-        rules.push(text(&format!("MATCH,{fallback}")));
+    // 规则按模板原顺序拼装：引用规则集的位置插入已展开的内联规则，
+    // 兜底 MATCH 永远放最后，否则内核会直接拒绝配置。
+    let mut rules: Vec<YamlValue> = Vec::new();
+    let mut sets = inline_rules.iter();
+    let mut final_target: Option<String> = None;
+    for rule in &template.rules {
+        if rule.p.is_some() {
+            if let Some(lines) = sets.next() {
+                rules.extend(lines.iter().map(|line| text(line)));
+            }
+            continue;
+        }
+        match rule.l.as_deref() {
+            Some("FINAL") => {
+                if final_target.is_none() {
+                    final_target = Some(rule.g.clone());
+                }
+            }
+            Some(line) => rules.push(text(&format!("{line},{}", rule.g))),
+            None => {}
+        }
     }
+    let fallback = final_target
+        .or_else(|| {
+            template
+                .groups
+                .iter()
+                .find(|g| g.t == "select")
+                .map(|g| g.n.clone())
+        })
+        .unwrap_or_else(|| "PROXY".to_string());
+    rules.push(text(&format!("MATCH,{fallback}")));
 
     let mut config = Mapping::new();
     put(&mut config, "port", YamlValue::from(7890));
@@ -281,11 +308,17 @@ fn render_clash_legacy(
 
 /// `modern = true` 走 proxy-providers + use 的小体积格式，但客户端要二次拉取，
 /// 部分程序不认识；`modern = false` 节点/分组/规则全内联，一次拉取即可用。
-pub fn render_clash(key: &str, sub_url: &str, nodes: &[Node], modern: bool) -> AppResult<String> {
+pub fn render_clash(
+    key: &str,
+    sub_url: &str,
+    nodes: &[Node],
+    modern: bool,
+    inline_rules: &[Vec<String>],
+) -> AppResult<String> {
     let template = lookup(key)?;
     if !modern {
         let (proxies, names) = clash_proxies(nodes);
-        return render_clash_legacy(template, proxies, &names);
+        return render_clash_legacy(template, proxies, &names, inline_rules);
     }
     let defined: HashSet<String> = template.groups.iter().map(|g| g.n.clone()).collect();
     let mut order: Vec<usize> = Vec::new();
@@ -626,7 +659,7 @@ mod tests {
     fn clash_template_delegates_nodes_and_rules_to_client() {
         let url = "http://vps:6699/uuid/sub?domain=a.com&target=providers";
         let nodes = sample_nodes();
-        let yaml = render_clash("ACL4SSR_Online_Full_MultiMode", url, &nodes, true).unwrap();
+        let yaml = render_clash("ACL4SSR_Online_Full_MultiMode", url, &nodes, true, &[]).unwrap();
         let value: serde_json::Value = serde_yaml::from_str(&yaml).unwrap();
         let providers = value["proxy-providers"].as_object().unwrap();
         assert_eq!(
@@ -689,8 +722,8 @@ mod tests {
     #[test]
     fn unknown_template_is_rejected() {
         let nodes = sample_nodes();
-        assert!(render_clash("nope", "http://x", &nodes, false).is_err());
-        assert!(render_clash("nope", "http://x", &nodes, true).is_err());
+        assert!(render_clash("nope", "http://x", &nodes, false, &[]).is_err());
+        assert!(render_clash("nope", "http://x", &nodes, true, &[]).is_err());
         assert!(render_loon("nope", "http://x", &nodes, false).is_err());
         assert!(render_loon("nope", "http://x", &nodes, true).is_err());
     }
@@ -721,8 +754,14 @@ mod tests {
     #[test]
     fn legacy_clash_template_inlines_nodes_groups_and_rules() {
         let nodes = sample_nodes();
-        let yaml =
-            render_clash("ACL4SSR_Online_Full_MultiMode", "http://x", &nodes, false).unwrap();
+        let yaml = render_clash(
+            "ACL4SSR_Online_Full_MultiMode",
+            "http://x",
+            &nodes,
+            false,
+            &[],
+        )
+        .unwrap();
         let value: serde_json::Value = serde_yaml::from_str(&yaml).unwrap();
         assert!(value.get("proxy-providers").is_none());
         assert!(value.get("rule-providers").is_none());
@@ -776,6 +815,41 @@ mod tests {
                 .as_str()
                 .unwrap()
                 .starts_with("MATCH,")
+        );
+    }
+
+    /// 开启规则集内联后，展开出来的规则要插在模板原来的位置，兜底仍然是最后一条。
+    #[test]
+    fn legacy_clash_template_accepts_inlined_rulesets() {
+        let nodes = sample_nodes();
+        let refs = ruleset_refs("ACL4SSR_Online_Full").unwrap();
+        assert!(!refs.is_empty(), "模板应当引用远程规则集");
+        let groups: Vec<Vec<String>> = refs
+            .iter()
+            .map(|(_, group)| vec![format!("DOMAIN-SUFFIX,example.com,{group}")])
+            .collect();
+        let yaml = render_clash("ACL4SSR_Online_Full", "http://x", &nodes, false, &groups).unwrap();
+        let value: serde_json::Value = serde_yaml::from_str(&yaml).unwrap();
+        assert!(value.get("rule-providers").is_none());
+        let rules = value["rules"].as_array().unwrap();
+        assert!(rules.iter().any(|rule| {
+            rule.as_str()
+                .unwrap_or_default()
+                .starts_with("DOMAIN-SUFFIX,example.com,")
+        }));
+        assert!(rules.len() > groups.iter().map(|set| set.len()).sum::<usize>());
+        assert!(
+            rules
+                .last()
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .starts_with("MATCH,")
+        );
+        assert!(
+            rule_url(refs[0].0)
+                .unwrap_or_default()
+                .starts_with("https://")
         );
     }
 

@@ -6,6 +6,7 @@ pub mod credentials;
 pub mod error;
 pub mod fetch;
 pub mod options;
+pub mod rulesets;
 pub mod sources;
 pub mod subscription;
 pub mod templates;

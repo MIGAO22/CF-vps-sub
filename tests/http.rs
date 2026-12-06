@@ -30,6 +30,7 @@ fn config(password: bool) -> Arc<Config> {
         require_auth_sub: false,
         obfuscate_subscription: true,
         template_modern: false,
+        ruleset_inline: false,
         trust_proxy: false,
         allow_legacy_sources: true,
         base_path: String::new(),
@@ -108,6 +109,9 @@ async fn home_is_localized_and_has_security_headers() {
     assert!(body.contains("id=\"switchConverter\""));
     assert!(body.contains("id=\"switchTplModern\""));
     assert!(body.contains("name=\"template-modern\" content=\"false\""));
+    assert!(body.contains("id=\"switchRsInline\""));
+    assert!(body.contains("name=\"ruleset-inline\" content=\"false\""));
+    assert!(!body.contains("__RULESET_MODE__"));
     assert_eq!(
         body.matches("<option value=\"ACL4SSR").count(),
         40,
