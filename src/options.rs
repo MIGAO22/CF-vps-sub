@@ -216,6 +216,8 @@ pub struct Options {
     pub grpc_port_mode: String,
     pub ech: Option<String>,
     pub template: Option<String>,
+    /// 未指定时由服务端 CF_SUB_TEMPLATE_FORMAT 决定
+    pub template_modern: Option<bool>,
 }
 
 impl Options {
@@ -405,6 +407,24 @@ impl Options {
                 Some(value) if crate::templates::exists(value) => Some(value.to_string()),
                 Some(_) => return Err(AppError::bad_request("订阅模板不存在")),
             },
+            template_modern: match get("fmt").map(|value| value.to_ascii_lowercase()) {
+                None => None,
+                Some(value)
+                    if matches!(value.as_str(), "new" | "modern" | "yes" | "1" | "true") =>
+                {
+                    Some(true)
+                }
+                Some(value)
+                    if matches!(value.as_str(), "old" | "legacy" | "no" | "0" | "false") =>
+                {
+                    Some(false)
+                }
+                Some(_) => {
+                    return Err(AppError::bad_request(
+                        "订阅格式参数只支持 fmt=new 或 fmt=old",
+                    ));
+                }
+            },
             transport: if yes_or("eg", false) {
                 Transport::Grpc
             } else if yes_or("ex", false) {
@@ -486,6 +506,7 @@ mod tests {
             cookie_secure: false,
             require_auth_sub: false,
             obfuscate_subscription: true,
+            template_modern: false,
             trust_proxy: false,
             allow_legacy_sources: true,
             base_path: String::new(),

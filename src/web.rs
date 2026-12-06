@@ -74,6 +74,22 @@ pub fn home_page(config: &Config, password_enabled: bool, csrf_token: &str) -> S
             ),
         )
         .replace(
+            "__TEMPLATE_MODERN__",
+            if config.template_modern {
+                "true"
+            } else {
+                "false"
+            },
+        )
+        .replace(
+            "__TEMPLATE_FORMAT__",
+            if config.template_modern {
+                "开启"
+            } else {
+                "关闭"
+            },
+        )
+        .replace(
             "__OBFUSCATE_ENABLED__",
             if config.obfuscate_subscription {
                 "true"

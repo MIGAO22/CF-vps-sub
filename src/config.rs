@@ -31,6 +31,8 @@ pub struct Config {
     pub cookie_secure: bool,
     pub require_auth_sub: bool,
     pub obfuscate_subscription: bool,
+    /// true = 模板走 proxy-providers 新版格式；false = 全内联，所有客户端可识别
+    pub template_modern: bool,
     pub trust_proxy: bool,
     pub allow_legacy_sources: bool,
     pub base_path: String,
@@ -164,6 +166,7 @@ impl Config {
             cookie_secure: env_bool("CF_SUB_COOKIE_SECURE", false)?,
             require_auth_sub,
             obfuscate_subscription: env_bool("CF_SUB_OBFUSCATE_SUB", true)?,
+            template_modern: env_bool("CF_SUB_TEMPLATE_FORMAT", false)?,
             trust_proxy: env_bool("CF_SUB_TRUST_PROXY", false)?,
             allow_legacy_sources: env_bool("CF_SUB_ALLOW_LEGACY_SOURCES", true)?,
             base_path,

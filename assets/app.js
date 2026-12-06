@@ -289,6 +289,16 @@
             switches.switchConverter = converterOn;
             const converterEl = document.getElementById('switchConverter');
             if (converterEl) converterEl.classList.toggle('active', converterOn);
+
+            // 新版格式识别不了老程序，默认跟随服务端 CF_SUB_TEMPLATE_FORMAT
+            const modernMeta = document.querySelector('meta[name="template-modern"]');
+            let modern = !!(modernMeta && modernMeta.content === 'true');
+            let modernStored = null;
+            try { modernStored = localStorage.getItem('cfSubTplModern'); } catch (error) {}
+            if (modernStored === '1' || modernStored === '0') modern = modernStored === '1';
+            switches.switchTplModern = modern;
+            const modernEl = document.getElementById('switchTplModern');
+            if (modernEl) modernEl.classList.toggle('active', modern);
         }
 
         // 服务端已实现原生输出的客户端类型；不在表里的类型只有打开第三方转换才可用
@@ -367,6 +377,7 @@
             switchGRPC: false,
             switchObfuscate: true,
             switchConverter: false,
+            switchTplModern: false,
             // grpcPortMode 已移至 switches 外部作为字符串状态变量(见下方注释)
         };
 
@@ -673,6 +684,9 @@
             }
             if (id === 'switchConverter') {
                 try { localStorage.setItem('cfSubConverter', switches.switchConverter ? '1' : '0'); } catch (error) {}
+            }
+            if (id === 'switchTplModern') {
+                try { localStorage.setItem('cfSubTplModern', switches.switchTplModern ? '1' : '0'); } catch (error) {}
             }
             if (id === 'switchDomain') {
                 const domainSrcGroup = document.getElementById('domainSourceGroup');
@@ -1167,7 +1181,10 @@
                     ? document.getElementById('clashTemplate')
                     : (clientType === 'loon' ? document.getElementById('loonTemplate') : null);
                 const tpl = tplEl ? tplEl.value : '';
-                if (tpl) finalUrl += '&tpl=' + encodeURIComponent(tpl);
+                if (tpl) {
+                    finalUrl += '&tpl=' + encodeURIComponent(tpl)
+                        + '&fmt=' + (switches.switchTplModern ? 'new' : 'old');
+                }
             } else {
                 alert(displayName + ' 暂无本服务原生输出格式；如需使用请在设置里打开「使用第三方订阅转换后端」');
                 return;

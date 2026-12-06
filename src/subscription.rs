@@ -595,13 +595,19 @@ fn loon_node_line(node: &Node, name: &str) -> AppResult<String> {
     Ok(format!("{name} = {}", fields.join(",")))
 }
 
-fn render_loon(nodes: &[Node]) -> AppResult<String> {
+/// 返回 (去重后的 Loon 节点名, [Proxy] 段的行为)，模板旧格式也要复用同一份命名。
+pub(crate) fn loon_proxies(nodes: &[Node]) -> AppResult<(Vec<String>, Vec<String>)> {
     let sanitized: Vec<String> = nodes.iter().map(|node| loon_name(&node.name)).collect();
     let names = unique_names(sanitized.iter().map(String::as_str));
     let mut proxies = Vec::new();
     for (node, name) in nodes.iter().zip(&names) {
         proxies.push(loon_node_line(node, name)?);
     }
+    Ok((names, proxies))
+}
+
+fn render_loon(nodes: &[Node]) -> AppResult<String> {
+    let (names, proxies) = loon_proxies(nodes)?;
 
     // 自动选择/故障转移/负载均衡只挂前 64 个节点，避免 Loon 逐个测速拖慢首启
     let probe_members = if names.len() > 64 {
@@ -730,7 +736,7 @@ fn render_singbox(nodes: &[Node]) -> AppResult<String> {
     serde_json::to_string_pretty(&config).map_err(crate::error::AppError::internal)
 }
 
-fn clash_proxies(nodes: &[Node]) -> (Vec<YamlValue>, Vec<String>) {
+pub(crate) fn clash_proxies(nodes: &[Node]) -> (Vec<YamlValue>, Vec<String>) {
     let names = unique_names(nodes.iter().map(|node| node.name.as_str()));
     let mut proxies = Vec::new();
     for (node, name) in nodes.iter().zip(&names) {
@@ -755,6 +761,8 @@ fn clash_proxies(nodes: &[Node]) -> (Vec<YamlValue>, Vec<String>) {
         insert(&mut proxy, "tls", node.tls);
         if node.tls {
             insert(&mut proxy, "servername", node.domain.as_str());
+            // 经典 Clash 只认 sni，mihomo 两个都收，同时写不影响新版
+            insert(&mut proxy, "sni", node.domain.as_str());
             insert(&mut proxy, "client-fingerprint", "chrome");
         }
         insert(&mut proxy, "network", transport_name(node.transport));
@@ -1060,6 +1068,7 @@ mod tests {
             grpc_port_mode: "443".into(),
             ech: None,
             template: None,
+            template_modern: None,
         }
     }
 

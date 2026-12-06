@@ -14,6 +14,7 @@
     <meta name="password-enabled" content="__PASSWORD_ENABLED__">
     <meta name="obfuscate-sub" content="__OBFUSCATE_ENABLED__">
     <meta name="template-options" content="__TEMPLATE_OPTIONS__">
+    <meta name="template-modern" content="__TEMPLATE_MODERN__">
     <title>CF VPS 订阅</title>
     <link rel="stylesheet" href="assets/app.css">
 </head>
@@ -183,7 +184,7 @@
                                 <option value="">不使用模板：只输出节点和单个 PROXY 分组</option>
                             </select>
                         </div>
-                        <small class="field-help">选后由本服务输出 proxy-providers 与 rule-providers，节点归组、分流规则由客户端自行下载筛选，全程不经过第三方。仅在关闭「使用第三方订阅转换」时生效。</small>
+                        <small class="field-help">选后由本服务直接输出分组和分流，全程不经过第三方。默认按旧版全内联格式生成，首次拉取即有节点；设置页打开「新版订阅格式」后才改用 proxy-providers。仅在关闭「使用第三方订阅转换」时生效。</small>
                     </div>
                     <div class="form-group">
                         <label for="loonTemplate">Loon 模板</label>
@@ -262,6 +263,19 @@
                         <div class="switch" id="switchConverter"></div>
                     </div>
                     <p class="settings-help">关闭状态下不会再有任何指向第三方的链接。各客户端的本服务原生输出限制（按官方文档与真实配置实测，不做静默降级）：CLASH / STASH 全格式支持；LOON 支持 XHTTP、gRPC(gun/multi)，不支持 ECH；SURGE 支持 WS 与 gRPC；SING-BOX 不支持 XHTTP 也不支持 gRPC multi-mode；QUANTUMULT X 无 XHTTP/gRPC 语法，且不提供分组策略模板，只给节点列表。命中不支持的组合时服务端直接报错说明原因。</p>
+                </div>
+
+                <div class="settings-section">
+                    <h2 class="section-title">订阅格式版本</h2>
+                    <div class="list-item" data-action="toggleSwitch" data-args="[&quot;switchTplModern&quot;]">
+                        <div>
+                            <div class="list-item-label">新版订阅格式（proxy-providers）</div>
+                            <div class="list-item-description">默认关闭：节点、分组、分流规则全部内联进配置文件，任何 Clash / Loon 版本首次拉取就能看到节点。打开后改用 proxy-providers 与 rule-providers，配置文件只有几十行、由客户端二次下载节点，老内核和部分程序会识别失败</div>
+                        </div>
+                        <div class="switch" id="switchTplModern"></div>
+                    </div>
+                    <p class="settings-help">只影响首页选了「订阅模板」的 Clash / mihomo 与 Loon 链接；不选模板的原生输出本来就是全内联格式。关闭时不引用远程规则集，分流只保留模板自带的内联规则和兜底 MATCH，所以细粒度站点分流会比新版格式少。</p>
+                    <div class="settings-row"><span>服务端默认</span><strong>__TEMPLATE_FORMAT__</strong></div>
                 </div>
 
                 <div class="settings-section">

@@ -29,6 +29,7 @@ fn config(password: bool) -> Arc<Config> {
         cookie_secure: false,
         require_auth_sub: false,
         obfuscate_subscription: true,
+        template_modern: false,
         trust_proxy: false,
         allow_legacy_sources: true,
         base_path: String::new(),
@@ -105,6 +106,8 @@ async fn home_is_localized_and_has_security_headers() {
     assert!(body.contains("id=\"ipSourceOptions\""));
     assert!(body.contains("id=\"switchObfuscate\""));
     assert!(body.contains("id=\"switchConverter\""));
+    assert!(body.contains("id=\"switchTplModern\""));
+    assert!(body.contains("name=\"template-modern\""));
     assert!(!body.contains("switchNative"));
     assert!(body.contains("https://convert.example/sub?x=1&amp;y=2"));
     assert!(!body.contains("onclick="));

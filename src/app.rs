@@ -271,16 +271,27 @@ async fn subscription(
     let user = id.clone();
     let options = Options::parse(&query, worker_domain, id, &state.config)?;
     if let Some(template) = options.template.clone() {
+        let modern = options
+            .template_modern
+            .unwrap_or(state.config.template_modern);
         let root = template_root(&headers, &state.config, &user, &query)?;
+        // 旧格式要把节点内联进配置，必须先取到节点；新格式由客户端自己拉 provider
+        let nodes = if modern {
+            Vec::new()
+        } else {
+            let sources = state.sources.load(&options).await;
+            subscription::generate(&options, &sources, state.config.max_nodes).nodes
+        };
         let (body, content_type) = if matches!(options.target, Target::Loon) {
             (
-                templates::render_loon(&template, &root)?,
+                templates::render_loon(&template, &root, &nodes, modern)?,
                 "text/plain; charset=utf-8",
             )
         } else {
             let sep = if root.contains('?') { '&' } else { '?' };
+            let provider_url = format!("{root}{sep}target=providers");
             (
-                templates::render_clash(&template, &format!("{root}{sep}target=providers"))?,
+                templates::render_clash(&template, &provider_url, &nodes, modern)?,
                 "text/yaml; charset=utf-8",
             )
         };
