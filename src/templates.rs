@@ -231,8 +231,8 @@ fn render_clash_legacy(
                 }
             }
         } else {
+            // 探测型分组绝不能挂 DIRECT：它测速永远最快，会被自动选中，结果就是不走代理
             members.extend(matched(provider_of(group.f.as_deref())));
-            members.push("DIRECT".to_string());
             probe_fields(&mut entry);
             if group.t == "load-balance" {
                 put(&mut entry, "strategy", text("round-robin"));
@@ -791,6 +791,15 @@ mod tests {
                         || name == "REJECT"
                         || groups.iter().any(|g| g["name"].as_str() == Some(name)),
                     "分组引用了不存在的成员: {name}"
+                );
+            }
+            if group["type"].as_str() != Some("select") {
+                assert!(
+                    !members
+                        .iter()
+                        .any(|member| matches!(member.as_str(), Some("DIRECT") | Some("REJECT"))),
+                    "探测型分组挂了直连/阻断，测速最快会被自动选中: {}",
+                    group["name"]
                 );
             }
         }
