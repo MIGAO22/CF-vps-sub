@@ -12,6 +12,8 @@ use std::collections::HashSet;
 const TLS_PORTS: [u16; 6] = [443, 2053, 2083, 2087, 2096, 8443];
 const NON_TLS_PORTS: [u16; 7] = [80, 8080, 8880, 2052, 2082, 2086, 2095];
 const ECH_ALPN: &str = "h3,h2,http/1.1";
+// Cloudflare Worker 节点只放行 TLS 端口出站，明文 HTTP 测速会全部失败
+pub(crate) const PROBE_URL: &str = "https://www.gstatic.com/generate_204";
 
 const DEFAULT_DOMAINS: [&str; 7] = [
     "cloudflare.182682.xyz",
@@ -617,14 +619,12 @@ fn render_loon(nodes: &[Node]) -> AppResult<String> {
     }
     .join(",");
     let mut groups = vec![
+        format!("自动选择 = url-test,{probe_members},url={PROBE_URL},interval=600,tolerance=50"),
         format!(
-            "自动选择 = url-test,{probe_members},url=http://www.gstatic.com/generate_204,interval=600,tolerance=50"
+            "故障转移 = fallback,{probe_members},url={PROBE_URL},interval=600,max-timeout=3000"
         ),
         format!(
-            "故障转移 = fallback,{probe_members},url=http://www.gstatic.com/generate_204,interval=600,max-timeout=3000"
-        ),
-        format!(
-            "负载均衡 = load-balance,{probe_members},url=http://www.gstatic.com/generate_204,interval=600,algorithm=round-robin,max-timeout=3000"
+            "负载均衡 = load-balance,{probe_members},url={PROBE_URL},interval=600,algorithm=round-robin,max-timeout=3000"
         ),
     ];
     let mut selector = vec![
@@ -711,7 +711,7 @@ fn render_singbox(nodes: &[Node]) -> AppResult<String> {
             "type": "urltest",
             "tag": "AUTO",
             "outbounds": members,
-            "url": "https://www.gstatic.com/generate_204",
+            "url": PROBE_URL,
             "interval": "3m",
             "tolerance": 50
         }),
@@ -1256,6 +1256,7 @@ mod tests {
         assert_eq!(outbounds[0]["type"], "selector");
         assert_eq!(outbounds[0]["tag"], "PROXY");
         assert_eq!(outbounds[1]["type"], "urltest");
+        assert_eq!(outbounds[1]["url"], PROBE_URL);
         assert_eq!(outbounds[2]["transport"]["type"], "ws");
         assert_eq!(
             outbounds[2]["transport"]["headers"]["Host"],
@@ -1292,6 +1293,8 @@ mod tests {
         assert!(text.contains("PROXY = select,自动选择,故障转移,负载均衡,"));
         assert!(text.contains("负载均衡 = load-balance,"));
         assert!(text.contains("algorithm=round-robin"));
+        assert!(text.contains("url=https://www.gstatic.com/generate_204"));
+        assert!(!text.contains("url=http://"));
         assert!(text.ends_with("FINAL,PROXY\n"));
         // 逗号与竖线会打乱 Loon 的字段分隔，必须被替换
         assert!(text.contains("S5公益优选 _ HK _ 1.2.3.4 = VLESS,104.18.1.1,443,"));

@@ -1,12 +1,11 @@
 use crate::error::{AppError, AppResult};
-use crate::subscription::{Node, clash_proxies, loon_name, loon_proxies};
+use crate::subscription::{Node, PROBE_URL, clash_proxies, loon_name, loon_proxies};
 use serde::Deserialize;
 use serde_yaml::{Mapping, Value as YamlValue};
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 const RAW: &str = include_str!("../assets/templates.json");
-const PROBE_URL: &str = "http://www.gstatic.com/generate_204";
 
 #[derive(Deserialize)]
 struct Catalog {
@@ -695,7 +694,11 @@ mod tests {
                 group["proxies"].as_array().is_some() || !uses.is_empty(),
                 "分组既无成员也无 provider 引用"
             );
+            if group["type"].as_str() != Some("select") {
+                assert_eq!(group["url"].as_str(), Some(PROBE_URL));
+            }
         }
+        assert!(!yaml.contains("http://www.gstatic.com"));
         assert!(yaml.contains("filter: (港|HK"));
     }
 
@@ -794,6 +797,7 @@ mod tests {
                 );
             }
             if group["type"].as_str() != Some("select") {
+                assert_eq!(group["url"].as_str(), Some(PROBE_URL));
                 assert!(
                     !members
                         .iter()
@@ -803,6 +807,7 @@ mod tests {
                 );
             }
         }
+        assert!(!yaml.contains("http://www.gstatic.com"));
         assert!(
             groups
                 .iter()
