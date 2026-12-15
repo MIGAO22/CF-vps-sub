@@ -701,7 +701,7 @@ mod tests {
                 assert_eq!(group["timeout"].as_u64(), Some(12000));
             }
         }
-        assert!(!yaml.contains("http://cp.cloudflare.com"));
+        assert!(!yaml.contains("http://www.gstatic.com"));
         assert!(yaml.contains("filter: (港|HK"));
     }
 
@@ -811,7 +811,7 @@ mod tests {
                 );
             }
         }
-        assert!(!yaml.contains("http://cp.cloudflare.com"));
+        assert!(!yaml.contains("http://www.gstatic.com"));
         assert!(
             groups
                 .iter()

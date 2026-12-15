@@ -13,8 +13,8 @@ const TLS_PORTS: [u16; 6] = [443, 2053, 2083, 2087, 2096, 8443];
 const NON_TLS_PORTS: [u16; 7] = [80, 8080, 8880, 2052, 2082, 2086, 2095];
 const ECH_ALPN: &str = "h3,h2,http/1.1";
 // Cloudflare Worker 节点只放行 TLS 端口出站，明文 HTTP 测速会全部失败；
-// 目标用 CF 边缘自己的 204 端点，Worker 取它只走 CF 内网，测出的是终端到 CF 边缘的延迟
-pub(crate) const PROBE_URL: &str = "https://cp.cloudflare.com/generate_204";
+// 探测走完整链路（客户端 → CF 边缘 → Worker → 目标服务器），url-test 能通即确认可用
+pub(crate) const PROBE_URL: &str = "https://www.gstatic.com/generate_204";
 
 const DEFAULT_DOMAINS: [&str; 7] = [
     "cloudflare.182682.xyz",
@@ -1294,7 +1294,7 @@ mod tests {
         assert!(text.contains("PROXY = select,自动选择,故障转移,负载均衡,"));
         assert!(text.contains("负载均衡 = load-balance,"));
         assert!(text.contains("algorithm=round-robin"));
-        assert!(text.contains("url=https://cp.cloudflare.com/generate_204"));
+        assert!(text.contains("url=https://www.gstatic.com/generate_204"));
         assert!(!text.contains("url=http://"));
         assert!(text.ends_with("FINAL,PROXY\n"));
         // 逗号与竖线会打乱 Loon 的字段分隔，必须被替换
