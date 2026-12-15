@@ -127,6 +127,8 @@ fn probe_fields(mapping: &mut Mapping) {
     put(mapping, "url", text(PROBE_URL));
     put(mapping, "interval", YamlValue::from(300));
     put(mapping, "tolerance", YamlValue::from(50));
+    // 内核默认探测超时只有 5s，Worker 节点正常也在 2-4s，实测会成片误判超时
+    put(mapping, "timeout", YamlValue::from(12000));
 }
 
 fn proxy_providers(sub_url: &str) -> Mapping {
@@ -696,6 +698,7 @@ mod tests {
             );
             if group["type"].as_str() != Some("select") {
                 assert_eq!(group["url"].as_str(), Some(PROBE_URL));
+                assert_eq!(group["timeout"].as_u64(), Some(12000));
             }
         }
         assert!(!yaml.contains("http://www.gstatic.com"));
@@ -798,6 +801,7 @@ mod tests {
             }
             if group["type"].as_str() != Some("select") {
                 assert_eq!(group["url"].as_str(), Some(PROBE_URL));
+                assert_eq!(group["timeout"].as_u64(), Some(12000));
                 assert!(
                     !members
                         .iter()
