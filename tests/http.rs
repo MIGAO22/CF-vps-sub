@@ -665,6 +665,7 @@ async fn axisnow_force_reaches_links_that_never_selected_it() {
 
 #[tokio::test]
 async fn axisnow_token_routes_are_guarded() {
+    // require_admin 故意返回 404 而不是 401，避免暴露调试接口的存在
     for uri in ["/api/axisnow-token", "/api/axisnow-test"] {
         let mut request = Request::builder()
             .method("POST")
@@ -678,29 +679,154 @@ async fn axisnow_token_routes_are_guarded() {
         let response = app(true).oneshot(request).await.unwrap();
         assert_eq!(
             response.status(),
-            StatusCode::UNAUTHORIZED,
+            StatusCode::NOT_FOUND,
             "{uri} 未登录却被接受"
         );
     }
 }
 
+/// 登录后取会话 cookie 与 CSRF 令牌，二者取值相同。
+async fn login(app: &Router) -> (String, String) {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/")
+                .header(header::HOST, "sub.example.com:3000")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = text(response.clone()).await;
+    let csrf = cookie(response.headers(), "cf_sub_csrf").unwrap();
+    let marker = "name=\"csrf_token\" value=\"";
+    assert!(body.contains(marker), "登录页应当带 csrf 隐藏域: {body}");
+
+    let mut request = Request::builder()
+        .method("POST")
+        .uri("/mm-login")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header(header::HOST, "sub.example.com:3000")
+        .header(header::COOKIE, format!("cf_sub_csrf={csrf}"))
+        .body(Body::from(format!("password=secret&csrf_token={csrf}")))
+        .unwrap();
+    request.extensions_mut().insert(ConnectInfo(
+        "127.0.0.1:12345".parse::<SocketAddr>().unwrap(),
+    ));
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    (cookie(response.headers(), "cf_sub_session").unwrap(), csrf)
+}
+
+async fn fetch_authed(app: &Router, uri: &str, session: &str) -> (StatusCode, String) {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(uri)
+                .header(header::HOST, "sub.example.com:3000")
+                .header(header::COOKIE, format!("cf_sub_session={session}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    (status, text(response).await)
+}
+
+/// CSRF 校验同时比对表单值和 cf_sub_csrf cookie，两个都要带。
+async fn post_form(
+    app: &Router,
+    uri: &str,
+    session: &str,
+    csrf: &str,
+    body: String,
+) -> (StatusCode, String) {
+    let mut request = Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header(header::HOST, "sub.example.com:3000")
+        .header(
+            header::COOKIE,
+            format!("cf_sub_session={session}; cf_sub_csrf={csrf}"),
+        )
+        .body(Body::from(body))
+        .unwrap();
+    request.extensions_mut().insert(ConnectInfo(
+        "127.0.0.1:12345".parse::<SocketAddr>().unwrap(),
+    ));
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    (status, text(response).await)
+}
+
 #[tokio::test]
-async fn status_reports_axisnow_without_leaking_the_token() {
-    let mut config = (*config(false)).clone();
+async fn axisnow_token_saves_masks_and_clears() {
+    let store = std::env::temp_dir().join(format!(
+        "cf-vps-sub-axisnow-route-{}.json",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&store);
+    let mut config = (*config(true)).clone();
     config.axisnow_hosts = vec!["cf3w.alidns-3.com".into()];
     config.axisnow_nameserver = "223.5.5.5".into();
     config.axisnow_force = true;
-    let (status, body) = fetch(
-        router(AppState::new(Arc::new(config)).unwrap()),
-        "/api/status",
+    config.axisnow_store = store.clone();
+    let app = router(AppState::new(Arc::new(config)).unwrap());
+    let (session, csrf) = login(&app).await;
+
+    let (status, body) = post_form(
+        &app,
+        "/api/axisnow-token",
+        &session,
+        &csrf,
+        format!("token=super-secret-token-9f1c&csrf_token={csrf}"),
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::OK, "保存失败: {body}");
+    let saved: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(saved["ok"].as_bool(), Some(true));
+    assert_eq!(saved["configured"].as_bool(), Some(true));
+    // 只回显末 4 位
+    assert_eq!(saved["tail"].as_str(), Some("9f1c"));
+    assert!(!body.contains("super-secret-token"), "响应回显了完整密钥");
+
+    assert!(
+        std::fs::read_to_string(&store)
+            .unwrap()
+            .contains("super-secret-token")
+    );
+
+    let (status, body) = fetch_authed(&app, "/api/status", &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
     let value: Value = serde_json::from_str(&body).unwrap();
     let ax = &value["axisnow"];
     assert_eq!(ax["hosts"][0].as_str(), Some("cf3w.alidns-3.com"));
     assert_eq!(ax["force"].as_bool(), Some(true));
-    // 没有会话时不该有任何密钥状态可泄露
-    assert_eq!(ax["token_configured"].as_bool(), Some(false));
-    assert!(ax["token_tail"].is_null());
+    assert_eq!(ax["token_configured"].as_bool(), Some(true));
+    assert_eq!(ax["token_tail"].as_str(), Some("9f1c"));
+    assert!(
+        !body.contains("super-secret-token"),
+        "状态接口泄露了完整密钥"
+    );
+
+    let (status, body) = post_form(
+        &app,
+        "/api/axisnow-token",
+        &session,
+        &csrf,
+        format!("token=%20%20%20&csrf_token={csrf}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "清除失败: {body}");
+    let cleared: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(cleared["configured"].as_bool(), Some(false));
+    assert!(
+        !store.exists(),
+        "清除后密钥文件仍留在磁盘上: {}",
+        store.display()
+    );
 }
