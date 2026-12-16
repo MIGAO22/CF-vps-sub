@@ -234,7 +234,9 @@ CF_SUB_AXISNOW_FORCE=true
 
 订阅动作要求令牌角色是**超级管理员**；用较小的角色会得到 AxisNow 的 `11009`，界面会直接提示去控制台改角色。市场列表本身免鉴权，任何人都能读。
 
-**提供商节点必须配 `CF_SUB_AXISNOW_SNI`，否则连不通。** AxisNow 边缘是按域名选路的七层反向代理：它只在 SNI 命中你租户里注册并验证过的「域」时才回源，收到源站域名会直接 TLS alert 拒绝。所以要在 AxisNow 控制台「端点 › 域」新建一个端点域名（例如 `cfaxn.你的域.com`，**不要**把它绑到 Worker/Pages 上），回源配置填：源地址 = 你的源站域名、回源协议 https、回源 Host = 源站域名（默认是访问域名，必须改，否则边缘 502），再把 `CF_SUB_AXISNOW_SNI` 设成这个端点域名。证书由 AxisNow 自动签发，域名验证走一条 TXT 记录。自己的调度域节点不受影响——它直连 Cloudflare 边缘，继续用链接里的 `domain=`。
+**提供商节点必须配 `CF_SUB_AXISNOW_SNI`，否则连不通。** AxisNow 边缘是按域名选路的七层反向代理：它只在 SNI 命中你租户里注册并验证过的「域」时才回源，收到源站域名会直接 TLS alert 拒绝。所以要在 AxisNow 控制台「端点 › 域」新建一个端点域名（例如 `cfaxn.你的域.com`，**不要**把它绑到 Worker/Pages 上），回源配置填：源地址 = 你的源站域名、回源协议 https、回源 Host = 源站域名（默认是访问域名，必须改，否则边缘 502），再把 `CF_SUB_AXISNOW_SNI` 设成这个端点域名。自己的调度域节点不受影响——它直连 Cloudflare 边缘，继续用链接里的 `domain=`。
+
+**还要给端点域名申请一张公网证书，否则客户端会拒绝握手。** 新加的域默认由 AxisNow 的**租户私有 CA** 签证书（`issuer = Cyber Tenant <uuid> Intermediate CA`），浏览器和 mihomo/Clash Verge/Loon 都不信任它，节点表现为延迟 `0`、`---` 或证书报错——用 `curl -k` 反而测得通，很容易误判。解法是在 AxisNow 申请 Let's Encrypt 证书：`POST /certificates {"type":"application","domain":"你的主域.com"}` 会返回一条 DCV 委托 CNAME（形如 `_xxxxxxxx._acme-challenge.你的主域.com → 你的主域.com.<hash>.dcv.awsdns.io`），把它加到域名 DNS（Cloudflare 托管时代理状态必须选 **DNS only**，并关闭 CNAME 展平），再调 `POST /dcv_delegations/{uuid}/verify`。签发成功后边缘会换成公网 CA（Google Trust Services / LE）证书，**这条 CNAME 要长期保留**，续签不再依赖解析状态。
 
 > 接第三方边缘意味着用户流量经过提供商的机房，并受其免费额度约束（超额可能被限速或清退）。这是市场的设计用途，但请自行判断是否适合你的业务。
 
