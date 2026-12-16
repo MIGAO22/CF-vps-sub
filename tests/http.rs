@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 use tower::ServiceExt;
 
-fn config(password: bool) -> Arc<Config> {
+fn base_config(password: bool) -> Arc<Config> {
     Arc::new(Config {
         host: "127.0.0.1".parse().unwrap(),
         port: 3000,
@@ -58,11 +58,11 @@ fn config(password: bool) -> Arc<Config> {
 }
 
 fn app(password: bool) -> Router {
-    router(AppState::new(config(password)).unwrap())
+    router(AppState::new(base_config(password)).unwrap())
 }
 
 fn app_with_base_path(password: bool, base_path: &str) -> Router {
-    let mut config = (*config(password)).clone();
+    let mut config = (*base_config(password)).clone();
     config.base_path = base_path.to_string();
     router(AppState::new(Arc::new(config)).unwrap())
 }
@@ -488,7 +488,7 @@ async fn login_rejects_missing_csrf() {
 }
 
 fn axisnow_app(hosts: Vec<String>) -> Router {
-    let mut config = (*config(false)).clone();
+    let mut config = (*base_config(false)).clone();
     config.axisnow_hosts = hosts;
     config.axisnow_nameserver = "223.5.5.5".into();
     router(AppState::new(Arc::new(config)).unwrap())
@@ -656,7 +656,7 @@ fn market_store(name: &str) -> std::path::PathBuf {
 #[tokio::test]
 async fn market_providers_get_their_own_select_group() {
     let store = market_store("group");
-    let mut config = (*config(false)).clone();
+    let mut config = (*base_config(false)).clone();
     config.market_store = store.clone();
     config.axisnow_nameserver = "223.5.5.5".into();
     let app = router(AppState::new(Arc::new(config)).unwrap());
@@ -760,7 +760,7 @@ async fn market_providers_get_their_own_select_group() {
 #[tokio::test]
 async fn market_hosts_are_inert_until_forced_or_selected() {
     let store = market_store("inert");
-    let mut config = (*config(false)).clone();
+    let mut config = (*base_config(false)).clone();
     config.market_store = store.clone();
     config.axisnow_nameserver = "223.5.5.5".into();
     let app = router(AppState::new(Arc::new(config)).unwrap());
@@ -775,7 +775,7 @@ async fn market_hosts_are_inert_until_forced_or_selected() {
     assert_eq!(value["proxies"][0]["server"].as_str(), Some("127.0.0.1"));
     assert!(value["dns"].is_null());
 
-    let mut forced_config = (*config(false)).clone();
+    let mut forced_config = (*base_config(false)).clone();
     forced_config.market_store = store.clone();
     forced_config.axisnow_nameserver = "223.5.5.5".into();
     forced_config.axisnow_force = true;
@@ -795,7 +795,7 @@ async fn market_hosts_are_inert_until_forced_or_selected() {
 
 #[tokio::test]
 async fn axisnow_force_reaches_links_that_never_selected_it() {
-    let mut config = (*config(false)).clone();
+    let mut config = (*base_config(false)).clone();
     config.axisnow_hosts = vec!["cf3w.alidns-3.com".into()];
     config.axisnow_nameserver = "223.5.5.5".into();
     config.axisnow_force = true;
@@ -923,7 +923,7 @@ async fn axisnow_token_saves_masks_and_clears() {
         std::process::id()
     ));
     let _ = std::fs::remove_file(&store);
-    let mut config = (*config(true)).clone();
+    let mut config = (*base_config(true)).clone();
     config.axisnow_hosts = vec!["cf3w.alidns-3.com".into()];
     config.axisnow_nameserver = "223.5.5.5".into();
     config.axisnow_force = true;

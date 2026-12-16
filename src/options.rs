@@ -631,7 +631,6 @@ mod tests {
         cfg.axisnow_hosts = vec!["cf3w.alidns-3.com".into()];
         cfg.axisnow_nameserver = "223.5.5.5".into();
         cfg.axisnow_force = true;
-        cfg.axisnow_force = true;
         let forced = Options::parse(
             "domain=example.com&ipSources=vvhan",
             "host".into(),
