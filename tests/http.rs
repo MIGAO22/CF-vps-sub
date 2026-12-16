@@ -775,11 +775,11 @@ async fn market_hosts_are_inert_until_forced_or_selected() {
     assert_eq!(value["proxies"][0]["server"].as_str(), Some("127.0.0.1"));
     assert!(value["dns"].is_null());
 
-    let mut config = (*config(false)).clone();
-    config.market_store = store.clone();
-    config.axisnow_nameserver = "223.5.5.5".into();
-    config.axisnow_force = true;
-    let forced = router(AppState::new(Arc::new(config)).unwrap());
+    let mut forced_config = (*config(false)).clone();
+    forced_config.market_store = store.clone();
+    forced_config.axisnow_nameserver = "223.5.5.5".into();
+    forced_config.axisnow_force = true;
+    let forced = router(AppState::new(Arc::new(forced_config)).unwrap());
     let (status, yaml) = fetch(
         forced,
         "/id/sub?domain=worker.example.com&epd=no&ipSources=unknown&target=clash",
