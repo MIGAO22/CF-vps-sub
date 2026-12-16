@@ -63,6 +63,9 @@ pub struct Config {
     pub axisnow_store: PathBuf,
     /// 已选市场提供商的本地副本，与密钥同目录
     pub market_store: PathBuf,
+    /// 提供商线路的 SNI/Host。AxisNow 边缘是按域名路由的七层反代，
+    /// 必须用租户在 AxisNow 注册并验证过的端点域名，不能再用源站域名。
+    pub axisnow_sni: Option<String>,
 }
 
 impl Config {
@@ -173,6 +176,10 @@ impl Config {
             &env_value("CF_SUB_AXISNOW_NAMESERVER")?.unwrap_or_else(|| "223.5.5.5".to_string()),
         )?;
 
+        let axisnow_sni = env_value("CF_SUB_AXISNOW_SNI")?
+            .filter(|value| !value.trim().is_empty())
+            .map(|value| normalize_axisnow_sni(&value))
+            .transpose()?;
         let axisnow_store = env_value("CF_SUB_AXISNOW_STORE")?
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("/var/lib/cf-vps-sub/axisnow.json"));
@@ -221,6 +228,7 @@ impl Config {
             axisnow_force: env_bool("CF_SUB_AXISNOW_FORCE", false)?,
             axisnow_store,
             market_store,
+            axisnow_sni,
         })
     }
 
@@ -331,6 +339,19 @@ fn normalize_axisnow_hosts(value: &str) -> Result<Vec<String>> {
     Ok(hosts)
 }
 
+fn normalize_axisnow_sni(value: &str) -> Result<String> {
+    let value = value.trim().to_ascii_lowercase();
+    let shaped = !value.is_empty()
+        && value.len() <= 253
+        && !value
+            .chars()
+            .any(|ch| ch.is_control() || matches!(ch, ':' | '/' | '?' | '#' | '@' | '%' | ' '));
+    if !shaped || url::Host::parse(&value).is_err() {
+        bail!("CF_SUB_AXISNOW_SNI 必须是端点域名，例如 cfaxn.example.com");
+    }
+    Ok(value)
+}
+
 fn normalize_axisnow_nameserver(value: &str) -> Result<String> {
     let value = value.trim();
     if value.is_empty() {
@@ -424,5 +445,12 @@ mod tests {
         );
         assert!(normalize_axisnow_nameserver("not-a-resolver").is_err());
         assert!(normalize_axisnow_nameserver("https://user:pass@dns.example/doh").is_err());
+
+        assert_eq!(
+            normalize_axisnow_sni(" CFaxn.Example.COM ").unwrap(),
+            "cfaxn.example.com"
+        );
+        assert!(normalize_axisnow_sni("not a host").is_err());
+        assert!(normalize_axisnow_sni("https://cfaxn.example.com").is_err());
     }
 }

@@ -54,6 +54,7 @@ fn base_config(password: bool) -> Arc<Config> {
         axisnow_force: false,
         axisnow_store: std::path::PathBuf::new(),
         market_store: std::path::PathBuf::new(),
+        axisnow_sni: None,
     })
 }
 
@@ -990,4 +991,58 @@ async fn axisnow_token_saves_masks_and_clears() {
         "清除后密钥文件仍留在磁盘上: {}",
         store.display()
     );
+}
+
+#[tokio::test]
+async fn provider_nodes_use_the_registered_endpoint_sni() {
+    let store = market_store("sni");
+    let mut config = (*base_config(false)).clone();
+    config.market_store = store.clone();
+    config.axisnow_hosts = vec!["cf3w.alidns-2.com".into()];
+    config.axisnow_nameserver = "223.5.5.5".into();
+    config.axisnow_sni = Some("cfaxn.example.com".into());
+    let (status, yaml) = fetch(
+        router(AppState::new(Arc::new(config)).unwrap()),
+        "/id/sub?domain=worker.example.com&epd=no&ipSources=axisnow,market&target=clash",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let proxies = yaml_value(&yaml)["proxies"].as_sequence().unwrap().clone();
+    let provider = proxies
+        .iter()
+        .find(|proxy| proxy["server"].as_str() == Some("deepedge-free.alidns-3.com"))
+        .expect("缺少提供商节点");
+    // 提供商边缘按域名选路，SNI 必须是注册过的端点域名
+    assert_eq!(provider["servername"].as_str(), Some("cfaxn.example.com"));
+    assert_eq!(provider["sni"].as_str(), Some("cfaxn.example.com"));
+    // 自有调度域直连 Cloudflare 边缘，仍然用链接里写的源站域名
+    let own = proxies
+        .iter()
+        .find(|proxy| proxy["server"].as_str() == Some("cf3w.alidns-2.com"))
+        .expect("缺少自有调度域节点");
+    assert_eq!(own["servername"].as_str(), Some("worker.example.com"));
+    let _ = std::fs::remove_file(&store);
+}
+
+#[tokio::test]
+async fn provider_sni_follows_the_link_domain_when_unset() {
+    let store = market_store("nosni");
+    let mut config = (*base_config(false)).clone();
+    config.market_store = store.clone();
+    config.axisnow_nameserver = "223.5.5.5".into();
+    let (status, yaml) = fetch(
+        router(AppState::new(Arc::new(config)).unwrap()),
+        "/id/sub?domain=worker.example.com&epd=no&ipSources=market&target=clash",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let provider = yaml_value(&yaml)["proxies"]
+        .as_sequence()
+        .unwrap()
+        .iter()
+        .find(|proxy| proxy["server"].as_str() == Some("deepedge-free.alidns-3.com"))
+        .expect("缺少提供商节点")
+        .clone();
+    assert_eq!(provider["servername"].as_str(), Some("worker.example.com"));
+    let _ = std::fs::remove_file(&store);
 }

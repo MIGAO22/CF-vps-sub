@@ -302,12 +302,13 @@ async fn subscription(
             .unwrap_or(state.config.template_modern);
         let root = template_root(&headers, &state.config, &user, &query)?;
         // 旧格式要把节点内联进配置，必须先取到节点；新格式由客户端自己拉 provider
-        let nodes = if modern {
+        let mut nodes = if modern {
             Vec::new()
         } else {
             let sources = state.sources.load(&options).await;
             subscription::generate(&options, &sources, state.config.max_nodes).nodes
         };
+        apply_provider_sni(&mut nodes, state.config.axisnow_sni.as_deref());
         // 旧格式默认不引用远程规则集；显式开启后由 VPS 抓下来内联，客户端一次请求就拿整体
         let inline_rules = if modern || matches!(options.target, Target::Loon) {
             Vec::new()
@@ -339,7 +340,8 @@ async fn subscription(
         return Ok(subscription_response(body, content_type));
     }
     let sources = state.sources.load(&options).await;
-    let generated = subscription::generate(&options, &sources, state.config.max_nodes);
+    let mut generated = subscription::generate(&options, &sources, state.config.max_nodes);
+    apply_provider_sni(&mut generated.nodes, state.config.axisnow_sni.as_deref());
     if generated.truncated {
         tracing::warn!(
             nodes = generated.nodes.len(),
@@ -349,6 +351,17 @@ async fn subscription(
     let (body, content_type) = subscription::render(&generated.nodes, options.target)?;
     let body = with_axisnow_dns(body, &options, matches!(options.target, Target::Clash));
     Ok(subscription_response(body, content_type))
+}
+
+/// 提供商线路经 AxisNow 边缘回源，边缘按域名选路，所以 SNI/Host 必须是租户在
+/// AxisNow 注册并验证过的端点域名；源站域名只有 Cloudflare 认识，交给自己的调度域用。
+fn apply_provider_sni(nodes: &mut [subscription::Node], sni: Option<&str>) {
+    let Some(sni) = sni else { return };
+    for node in nodes {
+        if market::is_provider_node(&node.name) {
+            node.domain = sni.to_string();
+        }
+    }
 }
 
 /// dns 段只对完整的 mihomo 配置有意义：`target=providers` 返回的是给 proxy-provider
@@ -435,6 +448,7 @@ async fn status(State(state): State<AppState>, headers: HeaderMap) -> AppResult<
             "hosts": state.config.axisnow_hosts,
             "nameserver": state.config.axisnow_nameserver,
             "force": state.config.axisnow_force,
+            "sni": state.config.axisnow_sni,
             "token_configured": state.axisnow.tail().is_some(),
             "token_tail": state.axisnow.tail(),
             "store": state.config.axisnow_store.display().to_string(),

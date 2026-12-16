@@ -622,6 +622,7 @@ mod tests {
             axisnow_force: false,
             axisnow_store: std::path::PathBuf::new(),
             market_store: std::path::PathBuf::new(),
+            axisnow_sni: None,
         }
     }
 

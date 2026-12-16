@@ -234,6 +234,8 @@ CF_SUB_AXISNOW_FORCE=true
 
 订阅动作要求令牌角色是**超级管理员**；用较小的角色会得到 AxisNow 的 `11009`，界面会直接提示去控制台改角色。市场列表本身免鉴权，任何人都能读。
 
+**提供商节点必须配 `CF_SUB_AXISNOW_SNI`，否则连不通。** AxisNow 边缘是按域名选路的七层反向代理：它只在 SNI 命中你租户里注册并验证过的「域」时才回源，收到源站域名会直接 TLS alert 拒绝。所以要在 AxisNow 控制台「端点 › 域」新建一个端点域名（例如 `cfaxn.你的域.com`，**不要**把它绑到 Worker/Pages 上），回源配置填：源地址 = 你的源站域名、回源协议 https、回源 Host = 源站域名（默认是访问域名，必须改，否则边缘 502），再把 `CF_SUB_AXISNOW_SNI` 设成这个端点域名。证书由 AxisNow 自动签发，域名验证走一条 TXT 记录。自己的调度域节点不受影响——它直连 Cloudflare 边缘，继续用链接里的 `domain=`。
+
 > 接第三方边缘意味着用户流量经过提供商的机房，并受其免费额度约束（超额可能被限速或清退）。这是市场的设计用途，但请自行判断是否适合你的业务。
 
 ## 订阅参数
@@ -302,6 +304,7 @@ curl 'https://your-vps.example.com/11111111-2222-3333-4444-555555555555/sub?doma
 - `CF_SUB_AXISNOW_HOSTS`：AxisNow 调度域，逗号分隔最多 5 个；留空即关闭该来源。
 - `CF_SUB_AXISNOW_NAMESERVER`：写进 mihomo `dns:` 段的解析器，默认 `223.5.5.5`。
 - `CF_SUB_AXISNOW_FORCE`：`true` 时所有链接自动附带调度域节点，默认 `false`。
+- `CF_SUB_AXISNOW_SNI`：提供商节点的 SNI/Host（你在 AxisNow 注册的端点域名）。留空则提供商线路沿用链接里的 `domain=`，实际连不通。
 - `CF_SUB_AXISNOW_STORE`：API 密钥文件位置，默认 `/var/lib/cf-vps-sub/axisnow.json`。
 - `CF_SUB_TEMPLATE_FORMAT`：模板订阅的服务端默认格式，默认 `false`（全内联，兼容所有客户端）；`true` 才用 proxy-providers。页面开关和链接上的 `fmt=new|old` 都能覆盖它。
 - `CF_SUB_INLINE_RULESETS`：旧格式是否内联远程规则集，默认 `false`；`true` 时由 VPS 抓取公开规则文件展开成 `rules:`，链接上的 `rs=inline|none` 可覆盖。
