@@ -698,8 +698,8 @@ async fn login(app: &Router) -> (String, String) {
         )
         .await
         .unwrap();
-    let body = text(response.clone()).await;
     let csrf = cookie(response.headers(), "cf_sub_csrf").unwrap();
+    let body = text(response).await;
     let marker = "name=\"csrf_token\" value=\"";
     assert!(body.contains(marker), "登录页应当带 csrf 隐藏域: {body}");
 
