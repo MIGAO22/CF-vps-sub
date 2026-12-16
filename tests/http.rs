@@ -610,8 +610,24 @@ async fn axisnow_stays_inert_without_hosts() {
     assert_eq!(status, StatusCode::OK);
     let value = yaml_value(&yaml);
     assert!(value["dns"].is_null());
-    // 来源取不到地址时回落到占位节点，与旧版一致
-    assert_eq!(value["proxies"][0]["server"].as_str(), Some("127.0.0.1"));
+    // 没配调度域时该来源不产出节点，优选域名节点照常输出
+    let servers: Vec<&str> = value["proxies"]
+        .as_seq()
+        .unwrap()
+        .iter()
+        .filter_map(|proxy| proxy["server"].as_str())
+        .collect();
+    assert!(!servers.iter().any(|server| server.contains("alidns")));
+    assert!(servers.contains(&"cloudflare.182682.xyz"));
+
+    // 配了调度域但没选这个来源，同样不得下发 dns 段
+    let (status, yaml) = fetch(
+        axisnow_app(vec!["cf3w.alidns-2.com".into()]),
+        "/id/sub?domain=worker.example.com&epd=yes&domainSources=default&ipSources=unknown&target=clash",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(yaml_value(&yaml)["dns"].is_null());
 
     let (status, yaml) = fetch(
         app(false),

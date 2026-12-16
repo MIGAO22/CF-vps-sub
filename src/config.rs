@@ -381,7 +381,18 @@ mod tests {
             vec!["cf3w.alidns-2.com", "x.awsdns-1.com"]
         );
         assert!(normalize_axisnow_hosts("not a domain").is_err());
-        assert!(normalize_axisnow_hosts(&"a.example.com,".repeat(6)).is_err());
+        // 必须去重后再判超限，所以六个重复域名是合法的
+        assert_eq!(
+            normalize_axisnow_hosts(&"h0.alidns-2.com,".repeat(6))
+                .unwrap()
+                .len(),
+            1
+        );
+        let six = (0..6)
+            .map(|index| format!("h{index}.alidns-2.com"))
+            .collect::<Vec<_>>()
+            .join(",");
+        assert!(normalize_axisnow_hosts(&six).is_err());
 
         assert_eq!(normalize_axisnow_nameserver("").unwrap(), "");
         assert_eq!(

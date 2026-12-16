@@ -79,7 +79,7 @@ mod tests {
     fn block_is_valid_yaml_with_only_the_node_resolution_keys() {
         let block = dns().block();
         let parsed: YamlValue = serde_yaml::from_str(&block).unwrap();
-        let mapping = parsed.as_mapping().unwrap();
+        let mapping = parsed["dns"].as_mapping().unwrap();
         let keys: Vec<&str> = mapping.keys().filter_map(YamlValue::as_str).collect();
         assert_eq!(
             keys,
