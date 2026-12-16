@@ -129,6 +129,7 @@ pub fn login_page(csrf_token: &str, error: &str) -> String {
     include_str!("../assets/login.html")
         .replace("__CSRF_TOKEN__", &escape_attribute(csrf_token))
         .replace("__LOGIN_ERROR_BLOCK__", &error_block)
+        .replace("__VERSION__", env!("CARGO_PKG_VERSION"))
 }
 
 pub fn html_response(html: String, status: StatusCode) -> Response {

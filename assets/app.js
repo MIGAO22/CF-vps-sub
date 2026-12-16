@@ -332,10 +332,15 @@
             const status = document.getElementById('marketStatus');
             if (!box) return;
             try {
+                // 市场列表要经服务器转请求 AxisNow，卡住时不能一直停在「正在读取」
+                const controller = new AbortController();
+                const timer = setTimeout(function () { controller.abort(); }, 15000);
                 const response = await fetch('api/market', {
                     credentials: 'same-origin',
-                    headers: { 'Accept': 'application/json' }
+                    headers: { 'Accept': 'application/json' },
+                    signal: controller.signal
                 });
+                clearTimeout(timer);
                 if (response.status === 404) {
                     if (status) status.textContent = '登录后才能读取边缘市场。';
                     return;

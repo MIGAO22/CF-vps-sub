@@ -107,7 +107,10 @@ async fn home_is_localized_and_has_security_headers() {
         "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
     );
     let body = text(response).await;
-    assert!(body.contains("assets/app.js"));
+    // 静态资源必须带版本戳：首页是 no-store，资源却缓存 300 秒，
+    // 不加戳升级后就会出现「新 HTML + 旧 app.js」的错配。
+    assert!(body.contains("assets/app.js?v="));
+    assert!(body.contains("assets/app.css?v="));
     assert!(body.contains("id=\"settingsPage\""));
     assert!(body.contains("id=\"ipSourceOptions\""));
     assert!(body.contains("id=\"switchObfuscate\""));
@@ -855,6 +858,11 @@ async fn login(app: &Router) -> (String, String) {
     let body = text(response).await;
     let marker = "name=\"csrf_token\" value=\"";
     assert!(body.contains(marker), "登录页应当带 csrf 隐藏域: {body}");
+    // 登录页资源同样要带版本戳，否则 __VERSION__ 没被替换时缓存失效会静默失灵
+    assert!(
+        body.contains("assets/login.js?v=") && body.contains("assets/login.css?v="),
+        "登录页静态资源缺少版本戳"
+    );
 
     let mut request = Request::builder()
         .method("POST")
