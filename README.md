@@ -37,7 +37,6 @@
 | `joname1` | Joname | [ipv4.txt](https://raw.githubusercontent.com/joname1/BestCFip/refs/heads/main/ipv4.txt) |
 | `jiechaocc` | JieChao | [ipapi.txt](https://raw.githubusercontent.com/JieChaoCC/cf-ip-auto/refs/heads/main/data/ipapi.txt) |
 | `ahang39` | Ahang | [all.txt](https://raw.githubusercontent.com/ahang39/router/refs/heads/main/all.txt) |
-| `market` | AxisNow 提供商 | 边缘市场里选中的提供商调度域，见「边缘市场提供商」 |
 | `market` | AxisNow 提供商 | 边缘市场里选中的提供商调度域，见「边缘市场提供商」，存于 `market.json` |
 | `axisnow` | AxisNow 三网调度域 | 见下方「AxisNow 三网调度域」，取自 `CF_SUB_AXISNOW_HOSTS`，不抓取远程列表 |
 
