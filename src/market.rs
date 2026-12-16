@@ -157,7 +157,7 @@ impl MarketStore {
 
 fn persist_market(path: &Path, file: &MarketFile) -> anyhow::Result<()> {
     if path.as_os_str().is_empty() {
-        anyhow::bail("未配置密钥存储目录，无法保存提供商选择");
+        anyhow::bail!("未配置密钥存储目录，无法保存提供商选择");
     }
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
