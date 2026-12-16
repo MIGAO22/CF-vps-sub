@@ -612,7 +612,7 @@ async fn axisnow_stays_inert_without_hosts() {
     assert!(value["dns"].is_null());
     // 没配调度域时该来源不产出节点，优选域名节点照常输出
     let servers: Vec<&str> = value["proxies"]
-        .as_seq()
+        .as_sequence()
         .unwrap()
         .iter()
         .filter_map(|proxy| proxy["server"].as_str())
