@@ -2,6 +2,7 @@ use crate::{
     catalog,
     config::Config,
     fetch::{FetchError, Fetcher, decode_text, header_map},
+    market::MarketStore,
     options::{ALL_IP_SOURCES, DEFAULT_IP_URL, IpSource, IspFilters, Options},
 };
 use futures_util::StreamExt;
@@ -63,6 +64,7 @@ pub struct Sources {
     config: Arc<Config>,
     fetcher: Fetcher,
     vps789: Arc<Vps789Cache>,
+    market: MarketStore,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -300,12 +302,13 @@ struct Vps789Payload {
 }
 
 impl Sources {
-    pub fn new(config: Arc<Config>, fetcher: Fetcher) -> Self {
+    pub fn new(config: Arc<Config>, fetcher: Fetcher, market: MarketStore) -> Self {
         let vps789 = Arc::new(Vps789Cache::new(config.clone(), fetcher.clone()));
         Self {
             config,
             fetcher,
             vps789,
+            market,
         }
     }
 
@@ -354,6 +357,7 @@ impl Sources {
                         IpSource::Bestproxy => self.load_bestproxy().await,
                         IpSource::Dynamic => self.load_dynamic(&options.filters).await,
                         IpSource::Axisnow => self.load_axisnow(),
+                        IpSource::Market => Ok(self.load_market()),
                         _ => {
                             let info = catalog::IP_SOURCES
                                 .iter()
@@ -609,6 +613,21 @@ impl Sources {
             })
             .collect();
         Ok(entries)
+    }
+
+    /// 边缘市场里已选的提供商调度域。同样不发请求，节点归属哪个提供商写在名字里，
+    /// 客户端按 `AxisNow-` 前缀整组切换。
+    fn load_market(&self) -> Vec<SourceEntry> {
+        self.market
+            .entries()
+            .into_iter()
+            .map(|(domain, label)| {
+                let mut entry = SourceEntry::new(domain);
+                entry.port = Some(443);
+                entry.name = Some(label);
+                entry
+            })
+            .collect()
     }
 
     async fn load_legacy(&self, value: &str) -> Result<Vec<SourceEntry>, FetchError> {

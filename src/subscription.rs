@@ -628,12 +628,31 @@ fn render_loon(nodes: &[Node]) -> AppResult<String> {
             "负载均衡 = load-balance,{probe_members},url={PROBE_URL},interval=600,algorithm=round-robin,max-timeout=3000"
         ),
     ];
+    let providers = crate::market::provider_members(&names);
+    let has_providers = !providers.is_empty();
+    if has_providers {
+        groups.push(format!(
+            "{} = select,{}",
+            crate::market::GROUP_NAME,
+            providers.join(",")
+        ));
+    }
     let mut selector = vec![
         "自动选择".to_string(),
         "故障转移".to_string(),
         "负载均衡".to_string(),
     ];
-    selector.extend(names.iter().cloned());
+    if has_providers {
+        selector.extend(
+            names
+                .iter()
+                .filter(|name| !crate::market::is_provider_node(name))
+                .cloned(),
+        );
+        selector.push(crate::market::GROUP_NAME.to_string());
+    } else {
+        selector.extend(names.iter().cloned());
+    }
     selector.push("DIRECT".to_string());
     groups.insert(0, format!("PROXY = select,{}", selector.join(",")));
 
@@ -701,22 +720,50 @@ fn render_singbox(nodes: &[Node]) -> AppResult<String> {
     for (node, name) in nodes.iter().zip(&names) {
         proxies.push(singbox_outbound(node, name)?);
     }
-    let members: Vec<JsonValue> = names.into_iter().map(JsonValue::String).collect();
-    let mut selector = members.clone();
+    let providers: Vec<JsonValue> = names
+        .iter()
+        .filter(|name| crate::market::is_provider_node(name))
+        .cloned()
+        .map(JsonValue::String)
+        .collect();
+    let has_providers = !providers.is_empty();
+    let members: Vec<JsonValue> = names
+        .into_iter()
+        .filter(|name| !crate::market::is_provider_node(name))
+        .map(JsonValue::String)
+        .collect();
+    // 只选了提供商时自动组不能为空，否则 sing-box 直接拒绝整份配置
+    let auto_members = if members.is_empty() {
+        providers.clone()
+    } else {
+        members.clone()
+    };
+    let mut selector = members;
+    if has_providers {
+        selector.push(json!(crate::market::GROUP_NAME));
+    }
     selector.push(json!("AUTO"));
     selector.push(json!("DIRECT"));
     selector.push(json!("REJECT"));
-    let mut outbounds = vec![
+    let mut outbounds = Vec::new();
+    if has_providers {
+        outbounds.push(json!({
+            "type": "selector",
+            "tag": crate::market::GROUP_NAME,
+            "outbounds": providers,
+        }));
+    }
+    outbounds.extend([
         json!({"type": "selector", "tag": "PROXY", "outbounds": selector}),
         json!({
             "type": "urltest",
             "tag": "AUTO",
-            "outbounds": members,
+            "outbounds": auto_members,
             "url": PROBE_URL,
             "interval": "3m",
             "tolerance": 50
         }),
-    ];
+    ]);
     outbounds.extend(proxies);
     outbounds.push(json!({"type": "direct", "tag": "DIRECT"}));
     outbounds.push(json!({"type": "block", "tag": "REJECT"}));
@@ -848,13 +895,35 @@ fn render_clash(nodes: &[Node]) -> AppResult<String> {
     let mut group = Mapping::new();
     insert(&mut group, "name", "PROXY");
     insert(&mut group, "type", "select");
+    let providers = crate::market::provider_members(&names);
+    let has_providers = !providers.is_empty();
+    let mut groups: Vec<YamlValue> = Vec::new();
+    if has_providers {
+        // 提供商线路单独成组，客户端里整组切换；没选提供商时这段完全不产生
+        let mut entry = Mapping::new();
+        insert(&mut entry, "name", crate::market::GROUP_NAME);
+        insert(&mut entry, "type", "select");
+        entry.insert(
+            YamlValue::String("proxies".into()),
+            YamlValue::Sequence(providers.into_iter().map(YamlValue::String).collect()),
+        );
+        groups.push(YamlValue::Mapping(entry));
+    }
+    let mut proxy_members: Vec<String> = names
+        .into_iter()
+        .filter(|name| !crate::market::is_provider_node(name))
+        .collect();
+    if has_providers {
+        proxy_members.push(crate::market::GROUP_NAME.to_string());
+    }
     group.insert(
         YamlValue::String("proxies".into()),
-        YamlValue::Sequence(names.into_iter().map(YamlValue::String).collect()),
+        YamlValue::Sequence(proxy_members.into_iter().map(YamlValue::String).collect()),
     );
+    groups.push(YamlValue::Mapping(group));
     config.insert(
         YamlValue::String("proxy-groups".into()),
-        YamlValue::Sequence(vec![YamlValue::Mapping(group)]),
+        YamlValue::Sequence(groups),
     );
     let rules = vec![
         "DOMAIN-SUFFIX,local,DIRECT",

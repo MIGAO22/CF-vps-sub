@@ -182,7 +182,7 @@
             if (persist !== false) {
                 try { localStorage.setItem('cfSubPage', showSettings ? 'settings' : 'home'); } catch (error) {}
             }
-            if (showSettings) loadAxisnowStatus();
+            if (showSettings) loadAxisnowStatus(); else loadMarket();
             window.scrollTo({ top: 0, behavior: 'smooth' });
         }
 
@@ -324,6 +324,68 @@
                 }
             } catch (error) {
                 if (status) status.textContent = '测试失败：' + error.message;
+            }
+        }
+
+        async function loadMarket() {
+            const box = document.getElementById('marketOptions');
+            const status = document.getElementById('marketStatus');
+            if (!box) return;
+            try {
+                const response = await fetch('api/market', {
+                    credentials: 'same-origin',
+                    headers: { 'Accept': 'application/json' }
+                });
+                if (response.status === 404) {
+                    if (status) status.textContent = '登录后才能读取边缘市场。';
+                    return;
+                }
+                const data = await response.json();
+                if (!data.ok) throw new Error(data.error || '读取失败');
+                const items = data.items || [];
+                box.innerHTML = '';
+                items.forEach(function (item) {
+                    const button = document.createElement('button');
+                    button.type = 'button';
+                    button.className = 'tls-mode-btn' + (item.selected ? ' active' : '');
+                    button.setAttribute('data-action', 'toggleMarketProvider');
+                    button.setAttribute('data-args', JSON.stringify([item.uuid, !item.selected, item.invite_code || '']));
+                    button.textContent = item.name + ' · ' + item.quota;
+                    button.title = (item.title || '') + '\n' + String(item.description || '').slice(0, 200)
+                        + '\n订阅人数 ' + item.subscribed_count + '\n调度域 ' + (item.domains || []).join('，');
+                    box.appendChild(button);
+                });
+                if (status) {
+                    const chosen = items.filter(function (item) { return item.selected; }).length;
+                    status.textContent = chosen
+                        ? ('已选 ' + chosen + ' 个提供商，订阅文件里会生成「' + data.group + '」分组。')
+                        : ('共 ' + items.length + ' 个提供商，当前未选择。');
+                }
+            } catch (error) {
+                if (status) status.textContent = '读取边缘市场失败：' + error.message;
+            }
+        }
+
+        async function toggleMarketProvider(uuid, subscribe, inviteCode) {
+            const status = document.getElementById('marketStatus');
+            if (status) status.textContent = subscribe ? ('正在订阅 ' + inviteCode + ' …') : '正在取消选择…';
+            try {
+                const response = await fetch(subscribe ? 'api/market-subscribe' : 'api/market-remove', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: new URLSearchParams({ uuid: uuid, csrf_token: axisnowCsrf() })
+                });
+                const data = await response.json();
+                if (!response.ok || !data.ok) throw new Error(data.reason || data.error || '操作失败');
+                if (status) {
+                    status.textContent = subscribe
+                        ? ('已订阅 ' + data.name + '，调度域 ' + (data.domains || []).join('，') + '。重新拉取订阅即可看到新分组。')
+                        : '已从订阅中移除该提供商。';
+                }
+                loadMarket();
+            } catch (error) {
+                if (status) status.textContent = '操作失败：' + error.message;
             }
         }
 

@@ -61,6 +61,8 @@ pub struct Config {
     pub axisnow_force: bool,
     /// API 密钥的存放位置（网页设置页读写）
     pub axisnow_store: PathBuf,
+    /// 已选市场提供商的本地副本，与密钥同目录
+    pub market_store: PathBuf,
 }
 
 impl Config {
@@ -171,6 +173,16 @@ impl Config {
             &env_value("CF_SUB_AXISNOW_NAMESERVER")?.unwrap_or_else(|| "223.5.5.5".to_string()),
         )?;
 
+        let axisnow_store = env_value("CF_SUB_AXISNOW_STORE")?
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/var/lib/cf-vps-sub/axisnow.json"));
+        // 市场选择与密钥放在同一个私有状态下拉目录，避免多一个可配错的开关
+        let market_store = axisnow_store
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .map(|parent| parent.join("market.json"))
+            .unwrap_or_else(|| PathBuf::from("/var/lib/cf-vps-sub/market.json"));
+
         Ok(Self {
             host,
             port,
@@ -207,9 +219,8 @@ impl Config {
             axisnow_hosts,
             axisnow_nameserver,
             axisnow_force: env_bool("CF_SUB_AXISNOW_FORCE", false)?,
-            axisnow_store: env_value("CF_SUB_AXISNOW_STORE")?
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("/var/lib/cf-vps-sub/axisnow.json")),
+            axisnow_store,
+            market_store,
         })
     }
 

@@ -119,6 +119,11 @@ pub const IP_SOURCES: &[SourceInfo] = &[
         label: "AxisNow 三网调度域",
         url: None,
     },
+    SourceInfo {
+        key: "market",
+        label: "AxisNow 提供商",
+        url: None,
+    },
 ];
 
 pub const DOMAIN_SOURCES: &[SourceInfo] = &[
@@ -145,8 +150,8 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn catalog_contains_twenty_one_unique_ip_sources() {
-        assert_eq!(IP_SOURCES.len(), 21);
+    fn catalog_contains_twenty_two_unique_ip_sources() {
+        assert_eq!(IP_SOURCES.len(), 22);
         let mut keys = HashSet::new();
         for source in IP_SOURCES {
             assert!(keys.insert(source.key));

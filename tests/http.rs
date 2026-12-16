@@ -53,6 +53,7 @@ fn config(password: bool) -> Arc<Config> {
         axisnow_nameserver: String::new(),
         axisnow_force: false,
         axisnow_store: std::path::PathBuf::new(),
+        market_store: std::path::PathBuf::new(),
     })
 }
 
@@ -638,6 +639,158 @@ async fn axisnow_stays_inert_without_hosts() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert!(yaml_value(&yaml)["dns"].is_null());
+}
+
+fn market_store(name: &str) -> std::path::PathBuf {
+    let store =
+        std::env::temp_dir().join(format!("cf-vps-sub-{}-{}.json", name, std::process::id()));
+    let _ = std::fs::remove_file(&store);
+    std::fs::write(
+        &store,
+        r#"{"providers":[{"uuid":"u1","tenant_name":"DeepEdge","domains":["deepedge-free.alidns-3.com"]}]}"#,
+    )
+    .unwrap();
+    store
+}
+
+#[tokio::test]
+async fn market_providers_get_their_own_select_group() {
+    let store = market_store("group");
+    let mut config = (*config(false)).clone();
+    config.market_store = store.clone();
+    config.axisnow_nameserver = "223.5.5.5".into();
+    let app = router(AppState::new(Arc::new(config)).unwrap());
+
+    // 没选 market 来源时不得出现该分组
+    let (status, yaml) = fetch(
+        app.clone(),
+        "/id/sub?domain=worker.example.com&epd=no&ipSources=unknown&target=clash",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let value = yaml_value(&yaml);
+    assert!(
+        value["proxy-groups"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .all(|group| group["name"].as_str() != Some("AxisNow提供商")),
+        "未选来源却生成了分组"
+    );
+
+    let (status, yaml) = fetch(
+        app.clone(),
+        "/id/sub?domain=worker.example.com&epd=no&ipSources=market&target=clash",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let value = yaml_value(&yaml);
+    let groups = value["proxy-groups"].as_sequence().unwrap();
+    let provider = groups
+        .iter()
+        .find(|group| group["name"].as_str() == Some("AxisNow提供商"))
+        .expect("缺少 AxisNow提供商 分组");
+    assert_eq!(provider["type"].as_str(), Some("select"));
+    let members: Vec<&str> = provider["proxies"]
+        .as_sequence()
+        .unwrap()
+        .iter()
+        .filter_map(serde_yaml::Value::as_str)
+        .collect();
+    assert_eq!(members.len(), 1, "分组应只含提供商节点: {members:?}");
+    assert!(members[0].starts_with("AxisNow-DeepEdge"));
+    // 提供商节点不再单独出现在 PROXY 里，而是整组被引用
+    let proxy = groups
+        .iter()
+        .find(|group| group["name"].as_str() == Some("PROXY"))
+        .unwrap();
+    let proxy_members: Vec<&str> = proxy["proxies"]
+        .as_sequence()
+        .unwrap()
+        .iter()
+        .filter_map(serde_yaml::Value::as_str)
+        .collect();
+    assert!(proxy_members.contains(&"AxisNow提供商"));
+    assert!(
+        !proxy_members
+            .iter()
+            .any(|name| name.starts_with("AxisNow-DeepEdge")),
+        "PROXY 里重复列了提供商节点: {proxy_members:?}"
+    );
+    // 提供商域名同样进入 dns 解析策略
+    assert_eq!(
+        value["dns"]["proxy-server-nameserver-policy"]["deepedge-free.alidns-3.com"].as_str(),
+        Some("223.5.5.5")
+    );
+
+    let (status, loon) = fetch(
+        app.clone(),
+        "/id/sub?domain=worker.example.com&epd=no&ipSources=market&target=loon",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(loon.contains("AxisNow提供商 = select,"), "Loon 缺分组");
+    assert!(
+        loon.lines()
+            .find(|line| line.starts_with("PROXY = select,"))
+            .is_some_and(|line| line.contains("AxisNow提供商")),
+        "Loon 的 PROXY 没引用该分组"
+    );
+
+    let (status, body) = fetch(
+        app,
+        "/id/sub?domain=worker.example.com&epd=no&ipSources=market&target=sing-box",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let box_value: Value = serde_json::from_str(&body).unwrap();
+    let tags: Vec<&str> = box_value["outbounds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|item| item["tag"].as_str())
+        .collect();
+    assert!(
+        tags.contains(&"AxisNow提供商"),
+        "sing-box 缺 selector: {tags:?}"
+    );
+    let _ = std::fs::remove_file(&store);
+}
+
+#[tokio::test]
+async fn market_hosts_are_inert_until_forced_or_selected() {
+    let store = market_store("inert");
+    let mut config = (*config(false)).clone();
+    config.market_store = store.clone();
+    config.axisnow_nameserver = "223.5.5.5".into();
+    let app = router(AppState::new(Arc::new(config)).unwrap());
+    let (status, yaml) = fetch(
+        app,
+        "/id/sub?domain=worker.example.com&epd=no&ipSources=unknown&target=clash",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let value = yaml_value(&yaml);
+    // 只剩占位失败节点，不混入提供商域名，也不下发 dns 段
+    assert_eq!(value["proxies"][0]["server"].as_str(), Some("127.0.0.1"));
+    assert!(value["dns"].is_null());
+
+    let mut config = (*config(false)).clone();
+    config.market_store = store.clone();
+    config.axisnow_nameserver = "223.5.5.5".into();
+    config.axisnow_force = true;
+    let forced = router(AppState::new(Arc::new(config)).unwrap());
+    let (status, yaml) = fetch(
+        forced,
+        "/id/sub?domain=worker.example.com&epd=no&ipSources=unknown&target=clash",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        yaml_value(&yaml)["proxies"][0]["server"].as_str(),
+        Some("deepedge-free.alidns-3.com")
+    );
+    let _ = std::fs::remove_file(&store);
 }
 
 #[tokio::test]

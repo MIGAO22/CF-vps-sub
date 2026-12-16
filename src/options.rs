@@ -112,6 +112,7 @@ pub enum IpSource {
     Joname1,
     Jiechaocc,
     Ahang39,
+    Market,
     Axisnow,
 }
 
@@ -136,6 +137,7 @@ pub const ALL_IP_SOURCES: &[IpSource] = &[
     IpSource::Joname1,
     IpSource::Jiechaocc,
     IpSource::Ahang39,
+    IpSource::Market,
     IpSource::Axisnow,
 ];
 
@@ -163,6 +165,7 @@ impl IpSource {
             Self::Jiechaocc => "jiechaocc",
             Self::Ahang39 => "ahang39",
             Self::Axisnow => "axisnow",
+            Self::Market => "market",
         }
     }
 
@@ -229,11 +232,24 @@ pub struct Options {
 }
 
 impl Options {
+    /// 已选市场提供商的调度域由 AppState 在运行时提供（可在网页里随时增删，不重启
+    /// 服务也要生效），所以它不能来自 Config；这里保留一个不带市场列表的入口给测试
+    /// 和旧调用方。
     pub fn parse(
         query: &str,
         worker_domain: String,
         user: String,
         config: &Config,
+    ) -> AppResult<Self> {
+        Self::parse_with_market(query, worker_domain, user, config, &[])
+    }
+
+    pub fn parse_with_market(
+        query: &str,
+        worker_domain: String,
+        user: String,
+        config: &Config,
+        market_hosts: &[String],
     ) -> AppResult<Self> {
         if query.len() > 32_768 {
             return Err(AppError::bad_request("查询参数过长"));
@@ -285,6 +301,13 @@ impl Options {
             && !ip_sources.contains(&IpSource::Axisnow)
         {
             ip_sources.push(IpSource::Axisnow);
+        }
+        if config.axisnow_force
+            && !use_legacy_sources
+            && !market_hosts.is_empty()
+            && !ip_sources.contains(&IpSource::Market)
+        {
+            ip_sources.push(IpSource::Market);
         }
 
         let domain_sources = parse_domain_sources(
@@ -396,7 +419,7 @@ impl Options {
         }
 
         // 必须在结构体字面量之前算：ip_sources 会被 move 进 Self
-        let axis_dns = Options::axis_dns(config, &ip_sources, get("axisdns"));
+        let axis_dns = Options::axis_dns(config, &ip_sources, get("axisdns"), market_hosts);
 
         Ok(Self {
             user,
@@ -476,24 +499,33 @@ impl Options {
         })
     }
 
-    /// 只有真正会输出调度域节点时才生成 dns 段，否则给客户端塞一段无意义的解析器。
+    /// 只有真正会输出 AxisNow 调度域节点时才生成 dns 段，否则给客户端塞一段无意义的解析器。
+    /// 自己的调度域和市场提供商的调度域都走同一套解析器，一并写进策略。
     /// `axisdns=off` 供只想用优选 IP、不改动本机解析的用户单独关掉。
     fn axis_dns(
         config: &Config,
         ip_sources: &[IpSource],
         axisdns: Option<&str>,
+        market_hosts: &[String],
     ) -> Option<AxisDns> {
-        if config.axisnow_hosts.is_empty()
-            || !ip_sources.contains(&IpSource::Axisnow)
-            || matches!(
-                axisdns.map(|value| value.to_ascii_lowercase()).as_deref(),
-                Some("off") | Some("no")
-            )
-        {
+        if matches!(
+            axisdns.map(|value| value.to_ascii_lowercase()).as_deref(),
+            Some("off") | Some("no")
+        ) {
+            return None;
+        }
+        let mut hosts = Vec::new();
+        if ip_sources.contains(&IpSource::Axisnow) {
+            hosts.extend(config.axisnow_hosts.iter().cloned());
+        }
+        if ip_sources.contains(&IpSource::Market) {
+            hosts.extend(market_hosts.iter().cloned());
+        }
+        if hosts.is_empty() {
             return None;
         }
         Some(AxisDns {
-            hosts: config.axisnow_hosts.clone(),
+            hosts,
             nameserver: config.axisnow_nameserver.clone(),
         })
     }
@@ -589,6 +621,7 @@ mod tests {
             axisnow_nameserver: String::new(),
             axisnow_force: false,
             axisnow_store: std::path::PathBuf::new(),
+            market_store: std::path::PathBuf::new(),
         }
     }
 

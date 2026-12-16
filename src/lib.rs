@@ -6,6 +6,7 @@ pub mod config;
 pub mod credentials;
 pub mod error;
 pub mod fetch;
+pub mod market;
 pub mod options;
 pub mod rulesets;
 pub mod sources;

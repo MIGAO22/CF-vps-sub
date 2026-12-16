@@ -110,6 +110,42 @@ impl Fetcher {
         self.get_with_headers(url, HeaderMap::new()).await
     }
 
+    /// 只用于公开 API 的 POST，不跟随重定向：跨方法的 3xx 语义容易把写操作重复投递。
+    pub async fn post_json(
+        &self,
+        url: &str,
+        headers: HeaderMap,
+        body: &[u8],
+    ) -> Result<FetchResponse, FetchError> {
+        let target = Url::parse(url).map_err(|_| FetchError::InvalidUrl("无法解析".into()))?;
+        validate_url(&target)?;
+        let response = self
+            .client
+            .post(target)
+            .timeout(self.timeout)
+            .headers(headers)
+            .body(body.to_vec())
+            .send()
+            .await
+            .map_err(FetchError::Request)?;
+        let status = response.status();
+        let response_headers = response.headers().clone();
+        let mut bytes = Vec::new();
+        let mut stream = response.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(FetchError::Request)?;
+            if bytes.len().saturating_add(chunk.len()) > self.max_bytes {
+                return Err(FetchError::TooLarge);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(FetchResponse {
+            status,
+            headers: response_headers,
+            bytes,
+        })
+    }
+
     pub async fn get_with_headers(
         &self,
         url: &str,

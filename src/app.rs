@@ -5,6 +5,7 @@ use crate::{
     config::Config,
     error::{AppError, AppResult},
     fetch::{Fetcher, decode_text},
+    market,
     options::{Options, Target, expand_obfuscated_query},
     rulesets::{self, RuleSets},
     sources::{Sources, parse_address_text},
@@ -34,6 +35,8 @@ pub struct AppState {
     pub update_checker: UpdateChecker,
     pub rulesets: RuleSets,
     pub axisnow: axisnow::TokenStore,
+    pub market: market::MarketStore,
+    pub market_cache: Arc<market::MarketCache>,
 }
 
 impl AppState {
@@ -43,14 +46,18 @@ impl AppState {
         let update_checker = UpdateChecker::new(fetcher.clone());
         let rulesets = RuleSets::new(fetcher.clone());
         let axisnow = axisnow::TokenStore::new(config.axisnow_store.clone());
+        let market = market::MarketStore::new(config.market_store.clone());
+        let sources = Sources::new(config.clone(), fetcher.clone(), market.clone());
         Ok(Self {
-            sources: Sources::new(config.clone(), fetcher.clone()),
+            sources,
             auth,
             update_checker,
             rulesets,
             config,
             fetcher,
             axisnow,
+            market,
+            market_cache: Arc::new(market::MarketCache::default()),
         })
     }
 }
@@ -67,6 +74,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/password", post(change_password))
         .route("/api/axisnow-token", post(save_axisnow_token))
         .route("/api/axisnow-test", post(test_axisnow_token))
+        .route("/api/market", get(market_list))
+        .route("/api/market-subscribe", post(market_subscribe))
+        .route("/api/market-remove", post(market_remove))
         .route("/test-optimize-api", post(test_optimize_api))
         .route("/test-vps789", post(test_vps789))
         .route("/test-bestproxy", post(test_bestproxy))
@@ -279,7 +289,13 @@ async fn subscription(
     let worker_domain = request_domain(&headers)?;
     let query = expand_obfuscated_query(uri.query().unwrap_or_default())?;
     let user = id.clone();
-    let options = Options::parse(&query, worker_domain, id, &state.config)?;
+    let options = Options::parse_with_market(
+        &query,
+        worker_domain,
+        id,
+        &state.config,
+        &state.market.hosts(),
+    )?;
     if let Some(template) = options.template.clone() {
         let modern = options
             .template_modern
@@ -423,6 +439,11 @@ async fn status(State(state): State<AppState>, headers: HeaderMap) -> AppResult<
             "token_tail": state.axisnow.tail(),
             "store": state.config.axisnow_store.display().to_string(),
         },
+        "market": {
+            "providers": state.market.providers(),
+            "hosts": state.market.hosts(),
+            "group": market::GROUP_NAME,
+        },
     })))
 }
 
@@ -511,6 +532,132 @@ async fn test_axisnow_token(
     };
     Ok(web::json_response(
         axisnow::verify(&state.fetcher, &token).await,
+    ))
+}
+
+#[derive(Deserialize)]
+struct MarketForm {
+    uuid: String,
+    csrf_token: String,
+}
+
+async fn market_list(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Response> {
+    require_admin(&state, &headers)?;
+    let listings = state.market_cache.list(&state.fetcher).await?;
+    let saved = state.market.providers();
+    let items: Vec<serde_json::Value> = listings
+        .iter()
+        .map(|listing| {
+            json!({
+                "uuid": listing.uuid,
+                "name": listing.tenant_name,
+                "title": listing.title,
+                "description": listing.description,
+                "invite_code": listing.invite_code,
+                "website": listing.website,
+                "quota": market::quota_label(listing),
+                "subscribed_count": listing.subscribed_count,
+                "domains": listing
+                    .cname_domains
+                    .iter()
+                    .map(|entry| entry.domain.clone())
+                    .collect::<Vec<_>>(),
+                "selected": saved.iter().any(|item| item.uuid == listing.uuid),
+            })
+        })
+        .collect();
+    Ok(web::json_response(json!({
+        "ok": true,
+        "items": items,
+        "group": market::GROUP_NAME,
+    })))
+}
+
+async fn market_subscribe(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Form(form): Form<MarketForm>,
+) -> AppResult<Response> {
+    require_admin(&state, &headers)?;
+    require_csrf(
+        &state,
+        &headers,
+        &CsrfForm {
+            csrf_token: form.csrf_token,
+        },
+    )?;
+    let Some(token) = state.axisnow.token() else {
+        return Ok(web::json_response(json!({
+            "ok": false,
+            "reason": "先在设置页保存 AxisNow API 密钥",
+        })));
+    };
+    let listings = state.market_cache.list(&state.fetcher).await?;
+    let Some(listing) = listings.into_iter().find(|item| item.uuid == form.uuid) else {
+        return Err(AppError::bad_request("边缘市场里没有这个提供商"));
+    };
+    if listing.invite_code.is_empty() {
+        return Err(AppError::bad_request("该提供商没有公开邀请码"));
+    }
+    let domains: Vec<String> = listing
+        .cname_domains
+        .iter()
+        .map(|entry| entry.domain.clone())
+        .filter(|domain| !domain.is_empty())
+        .collect();
+    let response = market::subscribe(&state.fetcher, &token, &listing.invite_code).await?;
+    if response["success"].as_bool() != Some(true) {
+        let error = &response["errors"][0];
+        return Ok(web::json_response(json!({
+            "ok": false,
+            "code": error["code"],
+            "reason": if error["code"].as_i64() == Some(11009) {
+                "令牌权限不足，无法订阅。请到 AxisNow 控制台把该令牌角色改为超级管理员后重试"
+            } else {
+                "AxisNow 拒绝了订阅请求"
+            },
+        })));
+    }
+    if domains.is_empty() {
+        return Ok(web::json_response(json!({
+            "ok": false,
+            "reason": "订阅成功，但该提供商没有公开调度域",
+        })));
+    }
+    state
+        .market
+        .put(market::SavedProvider {
+            uuid: listing.uuid.clone(),
+            tenant_name: listing.tenant_name.clone(),
+            domains: domains.clone(),
+        })
+        .map_err(AppError::internal)?;
+    Ok(web::json_response(json!({
+        "ok": true,
+        "name": listing.tenant_name,
+        "domains": domains,
+    })))
+}
+
+async fn market_remove(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Form(form): Form<MarketForm>,
+) -> AppResult<Response> {
+    require_admin(&state, &headers)?;
+    require_csrf(
+        &state,
+        &headers,
+        &CsrfForm {
+            csrf_token: form.csrf_token,
+        },
+    )?;
+    let removed = state
+        .market
+        .remove(&form.uuid)
+        .map_err(AppError::internal)?;
+    Ok(web::json_response(
+        json!({ "ok": true, "removed": removed }),
     ))
 }
 

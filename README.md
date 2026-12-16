@@ -6,7 +6,7 @@
 
 - 一个 Axum 服务同时提供配置台、订阅接口、健康检查和受保护的调试接口。
 - 配置台主页保留全部订阅功能；设置页集中版本检查/更新指引、登录密码、服务配置与安全状态。
-- 优选 IP 来源共 21 个，可多选；按钮按宽度自动换行，不会挤在一行。
+- 优选 IP 来源共 22 个，可多选；按钮按宽度自动换行，不会挤在一行。
 - 已移除 VPS 无用的“原生地址”节点及前端开关。
 - 远程 IP 源：GitHub 优选列表、VPS789 三网榜、VPS789 综合榜、BestProxy 反代池、Uouin 动态接口。
 - VPS789 使用单飞刷新与可配置的成功缓存；上游失败时回退内存旧数据。
@@ -37,6 +37,8 @@
 | `joname1` | Joname | [ipv4.txt](https://raw.githubusercontent.com/joname1/BestCFip/refs/heads/main/ipv4.txt) |
 | `jiechaocc` | JieChao | [ipapi.txt](https://raw.githubusercontent.com/JieChaoCC/cf-ip-auto/refs/heads/main/data/ipapi.txt) |
 | `ahang39` | Ahang | [all.txt](https://raw.githubusercontent.com/ahang39/router/refs/heads/main/all.txt) |
+| `market` | AxisNow 提供商 | 边缘市场里选中的提供商调度域，见「边缘市场提供商」 |
+| `market` | AxisNow 提供商 | 边缘市场里选中的提供商调度域，见「边缘市场提供商」，存于 `market.json` |
 | `axisnow` | AxisNow 三网调度域 | 见下方「AxisNow 三网调度域」，取自 `CF_SUB_AXISNOW_HOSTS`，不抓取远程列表 |
 
 默认只启用 `vvhan,hostmonit,bestproxy`。`dynamic` 依赖 Uouin 开放接口密钥，未配置 `CF_SUB_DYNAMIC_TOKEN`/`CF_SUB_DYNAMIC_SECRET` 时必定失败，因此不再默认勾选。多源抓取最多并发 8 个，结果按来源目录顺序输出。
@@ -152,6 +154,9 @@ Compose 默认将宿主机的 `6699` 映射到容器内的 `3000`，并且只绑
 | GET | `/api/status` | 缓存和限制状态，需密码登录 |
 | POST | `/api/axisnow-token` | 保存或清除 AxisNow API 密钥，需密码登录和 CSRF |
 | POST | `/api/axisnow-test` | 测试 AxisNow 连通性，需密码登录和 CSRF |
+| GET | `/api/market` | 边缘市场列表（含免费流量额度），需密码登录 |
+| POST | `/api/market-subscribe` | 用邀请码订阅某个提供商并记录其调度域，需密码登录和 CSRF |
+| POST | `/api/market-remove` | 取消选择某个提供商，需密码登录和 CSRF |
 | POST | `/test-optimize-api?url=` | 抓取并解析自定义列表，需密码登录和 CSRF |
 | POST | `/test-vps789` | 强制刷新 VPS789，需密码登录和 CSRF |
 | POST | `/test-bestproxy` | 逐个探测 BestProxy 端点，需密码登录和 CSRF |
@@ -220,6 +225,18 @@ CF_SUB_AXISNOW_FORCE=true
 
 > Cloudflare 对 `api.axisnow.io` 的非浏览器 User-Agent 会下发 JS 人机验证，裸 `curl` 拿到的是 403 挑战页而不是 JSON。本服务发起的请求一律带浏览器 UA，自己排查时也要加。
 
+### 边缘市场提供商
+
+主页「优选 IP 来源」下方新增 **AxisNow 边缘市场** 区块，列出平台上全部公开提供商，按钮上直接标注**免费流量额度**（如 `DeepEdge · 30 GB/月`、`cloudbays · 不限流量`），悬停可看说明、订阅人数和调度域。点一下即订阅（用设置页保存的 API 令牌调 `tenant_subscriptions`），再点一下取消选择；结果存在 `/var/lib/cf-vps-sub/market.json`。
+
+被选中的提供商会作为节点输出，并**单独汇总成一个 `AxisNow提供商` select 分组**，只含这些线路；顶层 `PROXY` 引用该分组而不是逐个列节点，所以在客户端里可以整组切换。节点名以 `AxisNow-` 开头，与自己的调度域（`三网优选`）互不混淆。
+
+生成范围：**Clash（mihomo）、Loon、sing-box** 三种输出都带该分组。Surge 和 Quantumult X 的分组语法不同，暂不生成（节点仍在列表里，只是没有独立分组）。**使用内置模板时不追加该分组**——模板的分组来自 ACL4SSR 的 INI，硬插一个空引用会让客户端整份配置失效。
+
+订阅动作要求令牌角色是**超级管理员**；用较小的角色会得到 AxisNow 的 `11009`，界面会直接提示去控制台改角色。市场列表本身免鉴权，任何人都能读。
+
+> 接第三方边缘意味着用户流量经过提供商的机房，并受其免费额度约束（超额可能被限速或清退）。这是市场的设计用途，但请自行判断是否适合你的业务。
+
 ## 订阅参数
 
 基础格式：
@@ -239,7 +256,7 @@ https://your-vps.example.com/{UUID}/sub?s=ZG9tYWluPXlvdXItd29ya2VyLmV4YW1wbGUuY2
 | `domain` | 必填 | 节点 TLS SNI、WS Host、XHTTP Host |
 | `epd` | `yes` | 优选域名节点；仅显式 `no` 关闭 |
 | `domainSources` | `default,community,official` | 优选域名分组 |
-| `ipSources` | `vvhan,hostmonit,bestproxy` | 见上方「IP 优选来源」表的 21 个 key |
+| `ipSources` | `vvhan,hostmonit,bestproxy` | 见上方「IP 优选来源」表的 22 个 key |
 | `axisdns` | `on` | 选中 `axisnow` 来源时是否随 Clash 配置下发 `dns:` 段；`off` 或 `no` 只留节点不加解析器 |
 | `ev` / `et` / `mess` | `yes` / `no` / `no` | VLESS / Trojan / VMess；全关时回退 VLESS |
 | `tlsMode` | `std` | `std` 单端口、`all` 全端口、`sel` 按加密方式选择；列表里未标注端口的 IP 按此展开，已带端口的条目沿用源端口 |
