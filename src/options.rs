@@ -1,3 +1,4 @@
+use crate::axisnow::AxisDns;
 use crate::{
     config::Config,
     error::{AppError, AppResult},
@@ -111,6 +112,7 @@ pub enum IpSource {
     Joname1,
     Jiechaocc,
     Ahang39,
+    Axisnow,
 }
 
 pub const ALL_IP_SOURCES: &[IpSource] = &[
@@ -134,6 +136,7 @@ pub const ALL_IP_SOURCES: &[IpSource] = &[
     IpSource::Joname1,
     IpSource::Jiechaocc,
     IpSource::Ahang39,
+    IpSource::Axisnow,
 ];
 
 impl IpSource {
@@ -159,6 +162,7 @@ impl IpSource {
             Self::Joname1 => "joname1",
             Self::Jiechaocc => "jiechaocc",
             Self::Ahang39 => "ahang39",
+            Self::Axisnow => "axisnow",
         }
     }
 
@@ -220,6 +224,8 @@ pub struct Options {
     pub template_modern: Option<bool>,
     /// 未指定时由服务端 CF_SUB_INLINE_RULESETS 决定
     pub ruleset_inline: Option<bool>,
+    /// 选中 axisnow 来源且服务端配了调度域时，随 mihomo 配置下发的 dns 段
+    pub axis_dns: Option<AxisDns>,
 }
 
 impl Options {
@@ -452,6 +458,29 @@ impl Options {
             grpc_mode,
             grpc_port_mode,
             ech,
+            axis_dns: Options::axis_dns(config, &ip_sources, get("axisdns")),
+        })
+    }
+
+    /// 只有真正会输出调度域节点时才生成 dns 段，否则给客户端塞一段无意义的解析器。
+    /// `axisdns=off` 供只想用优选 IP、不改动本机解析的用户单独关掉。
+    fn axis_dns(
+        config: &Config,
+        ip_sources: &[IpSource],
+        axisdns: Option<&str>,
+    ) -> Option<AxisDns> {
+        if config.axisnow_hosts.is_empty()
+            || !ip_sources.contains(&IpSource::Axisnow)
+            || matches!(
+                axisdns.map(|value| value.to_ascii_lowercase()).as_deref(),
+                Some("off") | Some("no")
+            )
+        {
+            return None;
+        }
+        Some(AxisDns {
+            hosts: config.axisnow_hosts.clone(),
+            nameserver: config.axisnow_nameserver.clone(),
         })
     }
 }
@@ -542,6 +571,8 @@ mod tests {
             dynamic_api: "https://example.com".into(),
             dynamic_token: String::new(),
             dynamic_secret: String::new(),
+            axisnow_hosts: Vec::new(),
+            axisnow_nameserver: String::new(),
         }
     }
 

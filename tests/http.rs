@@ -49,6 +49,8 @@ fn config(password: bool) -> Arc<Config> {
         dynamic_api: "https://example.com".into(),
         dynamic_token: String::new(),
         dynamic_secret: String::new(),
+        axisnow_hosts: Vec::new(),
+        axisnow_nameserver: String::new(),
     })
 }
 
@@ -480,4 +482,142 @@ async fn login_rejects_missing_csrf() {
     ));
     let response = app(true).oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+fn axisnow_app(hosts: Vec<String>) -> Router {
+    let mut config = (*config(false)).clone();
+    config.axisnow_hosts = hosts;
+    config.axisnow_nameserver = "223.5.5.5".into();
+    router(AppState::new(Arc::new(config)).unwrap())
+}
+
+async fn fetch(router: Router, uri: &str) -> (StatusCode, String) {
+    let response = router
+        .oneshot(
+            Request::builder()
+                .uri(uri)
+                .header(header::HOST, "sub.example.com:3000")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    (status, text(response).await)
+}
+
+fn yaml_value(body: &str) -> serde_yaml::Value {
+    serde_yaml::from_str(body).expect("Clash 输出必须是合法 YAML")
+}
+
+#[tokio::test]
+async fn axisnow_source_adds_nodes_and_dns_block() {
+    let (status, yaml) = fetch(
+        axisnow_app(vec!["cf3w.alidns-2.com".into()]),
+        "/id/sub?domain=worker.example.com&epd=no&ipSources=axisnow&target=clash",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let value = yaml_value(&yaml);
+    let proxy = &value["proxies"][0];
+    assert_eq!(proxy["server"].as_str(), Some("cf3w.alidns-2.com"));
+    assert_eq!(proxy["port"].as_i64(), Some(443));
+    assert!(
+        proxy["name"]
+            .as_str()
+            .is_some_and(|n| n.contains("三网优选"))
+    );
+    let dns = &value["dns"];
+    assert_eq!(dns["enable"].as_bool(), Some(true));
+    assert_eq!(
+        dns["proxy-server-nameserver"][0].as_str(),
+        Some("223.5.5.5")
+    );
+    assert_eq!(
+        dns["proxy-server-nameserver-policy"]["cf3w.alidns-2.com"].as_str(),
+        Some("223.5.5.5")
+    );
+    // 只允许这三个键，写多了就会接管客户端的系统解析
+    assert_eq!(dns.as_mapping().map(|m| m.len()), Some(3));
+}
+
+#[tokio::test]
+async fn axisnow_dns_block_is_optional_per_link_and_per_target() {
+    let router = axisnow_app(vec!["cf3w.alidns-2.com".into()]);
+    let (status, yaml) = fetch(
+        router,
+        "/id/sub?domain=worker.example.com&epd=no&ipSources=axisnow&target=clash&axisdns=off",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let value = yaml_value(&yaml);
+    assert!(value["dns"].is_null(), "axisdns=off 仍下发了 dns 段");
+    assert_eq!(
+        value["proxies"][0]["server"].as_str(),
+        Some("cf3w.alidns-2.com")
+    );
+
+    // providers 是给 proxy-provider 解析的裸节点列表，多一个顶层键会让整份配置失效
+    let (status, yaml) = fetch(
+        axisnow_app(vec!["cf3w.alidns-2.com".into()]),
+        "/id/sub?domain=worker.example.com&epd=no&ipSources=axisnow&target=providers",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let value = yaml_value(&yaml);
+    assert!(value["dns"].is_null());
+    assert_eq!(
+        value["proxies"][0]["server"].as_str(),
+        Some("cf3w.alidns-2.com")
+    );
+
+    // base64 里没有 YAML 可写
+    let (status, body) = fetch(
+        axisnow_app(vec!["cf3w.alidns-2.com".into()]),
+        "/id/sub?domain=worker.example.com&epd=no&ipSources=axisnow",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let decoded = String::from_utf8(STANDARD.decode(body.trim()).unwrap()).unwrap();
+    assert_eq!(decoded.lines().count(), 1);
+    assert!(decoded.contains("@cf3w.alidns-2.com:443?"));
+    assert!(!decoded.contains("proxy-server-nameserver"));
+}
+
+#[tokio::test]
+async fn axisnow_applies_to_template_output_too() {
+    let (status, yaml) = fetch(
+        axisnow_app(vec!["cf3w.alidns-2.com".into()]),
+        "/id/sub?domain=worker.example.com&epd=no&ipSources=axisnow&target=clash&tpl=ACL4SSR_Online_Full",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let value = yaml_value(&yaml);
+    assert_eq!(
+        value["dns"]["proxy-server-nameserver-policy"]["cf3w.alidns-2.com"].as_str(),
+        Some("223.5.5.5")
+    );
+}
+
+/// 回归锁：不配调度域时，Clash 输出里不得出现任何 dns 痕迹，行为与 v0.8.10 一致。
+#[tokio::test]
+async fn axisnow_stays_inert_without_hosts() {
+    let (status, yaml) = fetch(
+        axisnow_app(Vec::new()),
+        "/id/sub?domain=worker.example.com&epd=yes&domainSources=default&ipSources=axisnow&target=clash",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let value = yaml_value(&yaml);
+    assert!(value["dns"].is_null());
+    // 来源取不到地址时回落到占位节点，与旧版一致
+    assert_eq!(value["proxies"][0]["server"].as_str(), Some("127.0.0.1"));
+
+    let (status, yaml) = fetch(
+        app(false),
+        "/id/sub?domain=worker.example.com&epd=yes&domainSources=default&ipSources=unknown&target=clash",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(yaml_value(&yaml)["dns"].is_null());
 }

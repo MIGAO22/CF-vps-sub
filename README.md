@@ -6,7 +6,7 @@
 
 - 一个 Axum 服务同时提供配置台、订阅接口、健康检查和受保护的调试接口。
 - 配置台主页保留全部订阅功能；设置页集中版本检查/更新指引、登录密码、服务配置与安全状态。
-- 优选 IP 来源共 20 个，可多选；按钮按宽度自动换行，不会挤在一行。
+- 优选 IP 来源共 21 个，可多选；按钮按宽度自动换行，不会挤在一行。
 - 已移除 VPS 无用的“原生地址”节点及前端开关。
 - 远程 IP 源：GitHub 优选列表、VPS789 三网榜、VPS789 综合榜、BestProxy 反代池、Uouin 动态接口。
 - VPS789 使用单飞刷新与可配置的成功缓存；上游失败时回退内存旧数据。
@@ -37,6 +37,7 @@
 | `joname1` | Joname | [ipv4.txt](https://raw.githubusercontent.com/joname1/BestCFip/refs/heads/main/ipv4.txt) |
 | `jiechaocc` | JieChao | [ipapi.txt](https://raw.githubusercontent.com/JieChaoCC/cf-ip-auto/refs/heads/main/data/ipapi.txt) |
 | `ahang39` | Ahang | [all.txt](https://raw.githubusercontent.com/ahang39/router/refs/heads/main/all.txt) |
+| `axisnow` | AxisNow 三网调度域 | 见下方「AxisNow 三网调度域」，取自 `CF_SUB_AXISNOW_HOSTS`，不抓取远程列表 |
 
 默认只启用 `vvhan,hostmonit,bestproxy`。`dynamic` 依赖 Uouin 开放接口密钥，未配置 `CF_SUB_DYNAMIC_TOKEN`/`CF_SUB_DYNAMIC_SECRET` 时必定失败，因此不再默认勾选。多源抓取最多并发 8 个，结果按来源目录顺序输出。
 
@@ -165,6 +166,39 @@ Compose 默认将宿主机的 `6699` 映射到容器内的 `3000`，并且只绑
 - `target=providers` 输出 `{proxies: [...]}` YAML 专供 provider 拉取——mihomo 的 provider 不解析订阅链接列表，只吃 YAML。
 - 20 份 Clash 输出与全部远程规则 URL 已在真机用 mihomo v1.19.17 逐份校验通过。Loon 没有命令行校验器，仅做结构核对，且分组名剥离 emoji（官方文档只证实中文名可用）。
 
+## AxisNow 三网调度域（可选）
+
+`ipSources` 里多了一个 `axisnow` 来源。它不抓取任何远程列表，而是把你在 [AxisNow](https://www.axisnow.io/zh) 「DNS 路由」里创建的**调度域**直接当作节点服务器地址：
+
+```bash
+CF_SUB_AXISNOW_HOSTS=cf3w.alidns-2.com
+CF_SUB_AXISNOW_NAMESERVER=223.5.5.5
+```
+
+留空即整个来源关闭，输出与不含该功能的版本逐字节一致。
+
+工作原理是权威 DNS 按查询来源的运营商和省份返回当前最快的若干个地址，坏地址由 AxisNow 的中国大陆拨测点自动剔除。也就是说「哪个 IP 现在对你这一网最快」这件事交给服务端持续拨测，不再依赖社区隔天更新的静态列表。
+
+**必须知道的两件事：**
+
+1. 调度域后缀必须是 `.alidns-N.com`。`.awsdns-N.com` 的线路粒度只到大洲和国家，按电信/联通/移动分不出结果。
+2. 分线路判定看的是**递归 DNS 的出口**，不是访客的真实 IP。客户端把解析发去海外 DoH，三网分流失准，所以订阅里务必保留若干 IP 直连节点兜底。
+
+选中 `axisnow` 来源时，Clash（mihomo）输出会追加一段 `dns:`：
+
+```yaml
+dns:
+  enable: true
+  proxy-server-nameserver:
+    - 223.5.5.5
+  proxy-server-nameserver-policy:
+    cf3w.alidns-2.com: 223.5.5.5
+```
+
+只写这三个键——`proxy-server-nameserver` 系列是 mihomo 专用于解析节点地址的通道，不碰系统解析；不会写 `enhanced-mode`、`fake-ip`、`nameserver`，以免接管客户端已有的 DNS 设置。用 `axisdns=off` 可在单条订阅链接上关掉这段，节点照常输出。
+
+`target=providers` 是给 `proxy-providers` 解析的裸节点列表，多一个顶层键会让整份配置失效，因此不追加 dns 段。Loon 和 sing-box 没有等价的「仅节点解析」开关，同样不追加。
+
 ## 订阅参数
 
 基础格式：
@@ -184,7 +218,8 @@ https://your-vps.example.com/{UUID}/sub?s=ZG9tYWluPXlvdXItd29ya2VyLmV4YW1wbGUuY2
 | `domain` | 必填 | 节点 TLS SNI、WS Host、XHTTP Host |
 | `epd` | `yes` | 优选域名节点；仅显式 `no` 关闭 |
 | `domainSources` | `default,community,official` | 优选域名分组 |
-| `ipSources` | `vvhan,hostmonit,bestproxy` | 见上方「IP 优选来源」表的 20 个 key |
+| `ipSources` | `vvhan,hostmonit,bestproxy` | 见上方「IP 优选来源」表的 21 个 key |
+| `axisdns` | `on` | 选中 `axisnow` 来源时是否随 Clash 配置下发 `dns:` 段；`off` 或 `no` 只留节点不加解析器 |
 | `ev` / `et` / `mess` | `yes` / `no` / `no` | VLESS / Trojan / VMess；全关时回退 VLESS |
 | `tlsMode` | `std` | `std` 单端口、`all` 全端口、`sel` 按加密方式选择；列表里未标注端口的 IP 按此展开，已带端口的条目沿用源端口 |
 | `tlsEnc` | `yes` | `std/sel` 下仅加密端口还是仅明文端口 |

@@ -1,5 +1,6 @@
 pub mod app;
 pub mod auth;
+pub mod axisnow;
 pub mod catalog;
 pub mod config;
 pub mod credentials;

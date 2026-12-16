@@ -1,6 +1,7 @@
 use crate::update::UpdateChecker;
 use crate::{
     auth::{Auth, CSRF_COOKIE, LoginGate, append_set_cookie, cookie_value},
+    axisnow,
     config::Config,
     error::{AppError, AppResult},
     fetch::{Fetcher, decode_text},
@@ -307,8 +308,10 @@ async fn subscription(
         } else {
             let sep = if root.contains('?') { '&' } else { '?' };
             let provider_url = format!("{root}{sep}target=providers");
+            let yaml =
+                templates::render_clash(&template, &provider_url, &nodes, modern, &inline_rules)?;
             (
-                templates::render_clash(&template, &provider_url, &nodes, modern, &inline_rules)?,
+                with_axisnow_dns(yaml, &options, !matches!(options.target, Target::Providers)),
                 "text/yaml; charset=utf-8",
             )
         };
@@ -323,7 +326,17 @@ async fn subscription(
         );
     }
     let (body, content_type) = subscription::render(&generated.nodes, options.target)?;
+    let body = with_axisnow_dns(body, &options, matches!(options.target, Target::Clash));
     Ok(subscription_response(body, content_type))
+}
+
+/// dns 段只对完整的 mihomo 配置有意义：`target=providers` 返回的是给 proxy-provider
+/// 解析的裸节点列表，多一个顶层键会让客户端整份配置失效。
+fn with_axisnow_dns(yaml: String, options: &Options, is_mihomo_config: bool) -> String {
+    if !is_mihomo_config {
+        return yaml;
+    }
+    axisnow::append_dns(yaml, options.axis_dns.as_ref())
 }
 
 fn subscription_response(body: String, content_type: &'static str) -> Response {

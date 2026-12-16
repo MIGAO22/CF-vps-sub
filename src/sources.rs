@@ -353,6 +353,7 @@ impl Sources {
                         IpSource::Hostmonit => self.load_hostmonit().await,
                         IpSource::Bestproxy => self.load_bestproxy().await,
                         IpSource::Dynamic => self.load_dynamic(&options.filters).await,
+                        IpSource::Axisnow => self.load_axisnow(),
                         _ => {
                             let info = catalog::IP_SOURCES
                                 .iter()
@@ -587,6 +588,26 @@ impl Sources {
                 }
             }
         }
+        Ok(entries)
+    }
+
+    /// 调度域是 AxisNow 的权威域名，三网择优发生在客户端解析的那一刻，
+    /// VPS 抓取它没有任何意义，所以这里只把配置展开成节点，不发请求。
+    fn load_axisnow(&self) -> Result<Vec<SourceEntry>, FetchError> {
+        if self.config.axisnow_hosts.is_empty() {
+            return Err(FetchError::InvalidUrl("未配置 CF_SUB_AXISNOW_HOSTS".into()));
+        }
+        let entries = self
+            .config
+            .axisnow_hosts
+            .iter()
+            .map(|host| {
+                let mut entry = SourceEntry::new(host.clone());
+                entry.port = Some(443);
+                entry.name = Some("三网优选".to_string());
+                entry
+            })
+            .collect();
         Ok(entries)
     }
 

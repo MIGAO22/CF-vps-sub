@@ -53,6 +53,10 @@ pub struct Config {
     pub dynamic_api: String,
     pub dynamic_token: String,
     pub dynamic_secret: String,
+    /// AxisNow 三网调度域，空表示该来源整体关闭
+    pub axisnow_hosts: Vec<String>,
+    /// 写进 mihomo dns 段的解析器，仅在 axisnow_hosts 非空时使用
+    pub axisnow_nameserver: String,
 }
 
 impl Config {
@@ -157,6 +161,12 @@ impl Config {
             bail!("CF_SUB_VLESS_VERSION 无效");
         }
 
+        let axisnow_hosts =
+            normalize_axisnow_hosts(&env_value("CF_SUB_AXISNOW_HOSTS")?.unwrap_or_default())?;
+        let axisnow_nameserver = normalize_axisnow_nameserver(
+            &env_value("CF_SUB_AXISNOW_NAMESERVER")?.unwrap_or_else(|| "223.5.5.5".to_string()),
+        )?;
+
         Ok(Self {
             host,
             port,
@@ -190,6 +200,8 @@ impl Config {
                 .unwrap_or_else(|| DEFAULT_DYNAMIC_TOKEN.to_string()),
             dynamic_secret: env_value("CF_SUB_DYNAMIC_SECRET")?
                 .unwrap_or_else(|| DEFAULT_DYNAMIC_SECRET.to_string()),
+            axisnow_hosts,
+            axisnow_nameserver,
         })
     }
 
@@ -274,6 +286,47 @@ fn normalize_source_list(value: &str, allowed: &[&str], name: &str) -> Result<St
     Ok(result.join(","))
 }
 
+const MAX_AXISNOW_HOSTS: usize = 5;
+
+fn normalize_axisnow_hosts(value: &str) -> Result<Vec<String>> {
+    let mut seen = HashSet::new();
+    let mut hosts = Vec::new();
+    for item in value.split(',') {
+        let item = item.trim().to_ascii_lowercase();
+        if item.is_empty() {
+            continue;
+        }
+        if item.len() > 253
+            || item.chars().any(char::is_control)
+            || url::Host::parse(&item).is_err()
+        {
+            bail!("CF_SUB_AXISNOW_HOSTS 包含无效域名: {item}");
+        }
+        if seen.insert(item.clone()) {
+            hosts.push(item);
+        }
+    }
+    if hosts.len() > MAX_AXISNOW_HOSTS {
+        bail!("CF_SUB_AXISNOW_HOSTS 最多 {MAX_AXISNOW_HOSTS} 个调度域");
+    }
+    Ok(hosts)
+}
+
+fn normalize_axisnow_nameserver(value: &str) -> Result<String> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(String::new());
+    }
+    if value.starts_with("http://") || value.starts_with("https://") {
+        validate_http_url(value, "CF_SUB_AXISNOW_NAMESERVER")?;
+        return Ok(value.to_string());
+    }
+    if value.parse::<IpAddr>().is_err() {
+        bail!("CF_SUB_AXISNOW_NAMESERVER 必须是 IP 地址或 HTTP(S) DoH 地址");
+    }
+    Ok(value.to_string())
+}
+
 fn validate_http_url(value: &str, name: &str) -> Result<()> {
     if value.len() > 2048 {
         bail!("{name} 过长");
@@ -317,5 +370,29 @@ mod tests {
         assert!(validate_http_url("file:///etc/passwd", "TEST").is_err());
         assert!(validate_http_url("https://user:pass@example.com/list", "TEST").is_err());
         assert!(validate_http_url("https://example.com/list", "TEST").is_ok());
+    }
+
+    #[test]
+    fn normalizes_axisnow_hosts_and_nameserver() {
+        assert!(normalize_axisnow_hosts("").unwrap().is_empty());
+        assert_eq!(
+            normalize_axisnow_hosts("CF3W.alidns-2.com, cf3w.alidns-2.com ,x.awsdns-1.com")
+                .unwrap(),
+            vec!["cf3w.alidns-2.com", "x.awsdns-1.com"]
+        );
+        assert!(normalize_axisnow_hosts("not a domain").is_err());
+        assert!(normalize_axisnow_hosts(&"a.example.com,".repeat(6)).is_err());
+
+        assert_eq!(normalize_axisnow_nameserver("").unwrap(), "");
+        assert_eq!(
+            normalize_axisnow_nameserver(" 223.5.5.5 ").unwrap(),
+            "223.5.5.5"
+        );
+        assert_eq!(
+            normalize_axisnow_nameserver("https://dns.alidns.com/dns-query").unwrap(),
+            "https://dns.alidns.com/dns-query"
+        );
+        assert!(normalize_axisnow_nameserver("not-a-resolver").is_err());
+        assert!(normalize_axisnow_nameserver("https://user:pass@dns.example/doh").is_err());
     }
 }

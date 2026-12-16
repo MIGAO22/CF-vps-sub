@@ -114,6 +114,11 @@ pub const IP_SOURCES: &[SourceInfo] = &[
         label: "Ahang 优选",
         url: Some("https://raw.githubusercontent.com/ahang39/router/refs/heads/main/all.txt"),
     },
+    SourceInfo {
+        key: "axisnow",
+        label: "AxisNow 三网调度域",
+        url: None,
+    },
 ];
 
 pub const DOMAIN_SOURCES: &[SourceInfo] = &[
@@ -140,8 +145,8 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn catalog_contains_twenty_unique_ip_sources() {
-        assert_eq!(IP_SOURCES.len(), 20);
+    fn catalog_contains_twenty_one_unique_ip_sources() {
+        assert_eq!(IP_SOURCES.len(), 21);
         let mut keys = HashSet::new();
         for source in IP_SOURCES {
             assert!(keys.insert(source.key));
@@ -149,5 +154,14 @@ mod tests {
                 assert!(url.starts_with("https://"));
             }
         }
+        // 调度域来自配置而非远程列表，必须没有 URL，否则 sources 的兜底分支会 panic
+        assert!(
+            IP_SOURCES
+                .iter()
+                .find(|source| source.key == "axisnow")
+                .unwrap()
+                .url
+                .is_none()
+        );
     }
 }

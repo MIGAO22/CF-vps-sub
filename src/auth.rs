@@ -323,6 +323,8 @@ mod tests {
             dynamic_api: "https://example.com".into(),
             dynamic_token: String::new(),
             dynamic_secret: String::new(),
+            axisnow_hosts: Vec::new(),
+            axisnow_nameserver: String::new(),
         })
     }
 
