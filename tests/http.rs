@@ -538,7 +538,7 @@ async fn axisnow_source_adds_nodes_and_dns_block() {
         Some("223.5.5.5")
     );
     // 只允许这三个键，写多了就会接管客户端的系统解析
-    assert_eq!(dns.as_mapping().map(|m| m.len()), Some(3));
+    assert!(dns.as_mapping().is_some_and(|m| m.len() == 3));
 }
 
 #[tokio::test]

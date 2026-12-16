@@ -1071,6 +1071,7 @@ mod tests {
             template: None,
             template_modern: None,
             ruleset_inline: None,
+            axis_dns: None,
         }
     }
 

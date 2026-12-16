@@ -384,6 +384,9 @@ impl Options {
             return Err(AppError::bad_request("piu 无效"));
         }
 
+        // 必须在结构体字面量之前算：ip_sources 会被 move 进 Self
+        let axis_dns = Options::axis_dns(config, &ip_sources, get("axisdns"));
+
         Ok(Self {
             user,
             worker_domain,
@@ -458,7 +461,7 @@ impl Options {
             grpc_mode,
             grpc_port_mode,
             ech,
-            axis_dns: Options::axis_dns(config, &ip_sources, get("axisdns")),
+            axis_dns,
         })
     }
 

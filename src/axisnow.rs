@@ -80,7 +80,7 @@ mod tests {
         let block = dns().block();
         let parsed: YamlValue = serde_yaml::from_str(&block).unwrap();
         let mapping = parsed.as_mapping().unwrap();
-        let keys: Vec<&str> = mapping.keys().filter_map(|key| key.as_str()).collect();
+        let keys: Vec<&str> = mapping.keys().filter_map(YamlValue::as_str).collect();
         assert_eq!(
             keys,
             vec![
