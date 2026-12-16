@@ -57,6 +57,10 @@ pub struct Config {
     pub axisnow_hosts: Vec<String>,
     /// 写进 mihomo dns 段的解析器，仅在 axisnow_hosts 非空时使用
     pub axisnow_nameserver: String,
+    /// true 时所有订阅链接自动附带调度域节点，忽略链接上显式写的 ipSources
+    pub axisnow_force: bool,
+    /// API 密钥的存放位置（网页设置页读写）
+    pub axisnow_store: PathBuf,
 }
 
 impl Config {
@@ -202,6 +206,10 @@ impl Config {
                 .unwrap_or_else(|| DEFAULT_DYNAMIC_SECRET.to_string()),
             axisnow_hosts,
             axisnow_nameserver,
+            axisnow_force: env_bool("CF_SUB_AXISNOW_FORCE", false)?,
+            axisnow_store: env_value("CF_SUB_AXISNOW_STORE")?
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("/var/lib/cf-vps-sub/axisnow.json")),
         })
     }
 

@@ -335,6 +335,20 @@
                 </div>
 
                 <div class="settings-section">
+                    <h2 class="section-title">AxisNow 三网调度</h2>
+                    <div class="settings-row"><span>调度域</span><strong class="wide-value" id="axisnowHosts">读取中…</strong></div>
+                    <div class="settings-row"><span>强制附带</span><strong class="wide-value" id="axisnowForce">-</strong></div>
+                    <div class="settings-row"><span>API 密钥</span><strong class="wide-value" id="axisnowTokenState">-</strong></div>
+                    <div class="settings-actions">
+                        <input type="password" id="axisnowToken" autocomplete="new-password" placeholder="粘贴 AxisNow API 令牌，留空保存即清除">
+                        <button type="button" class="client-btn" data-action="saveAxisnowToken">保存密钥</button>
+                        <button type="button" class="client-btn" data-action="testAxisnowToken">测试连接</button>
+                    </div>
+                    <div class="status-box" id="axisnowStatus">密钥只保存在服务的状态目录，不会写进 systemd 的环境文件，也不会出现在订阅链接里。</div>
+                    <p class="settings-help">调度域、解析器和强制附带在 <code>/etc/cf-vps-sub.env</code> 里设置，改动后重启服务生效。</p>
+                </div>
+
+                <div class="settings-section">
                     <h2 class="section-title">快捷入口</h2>
                     <div class="settings-actions">
                         <a class="client-btn" href="health" target="_blank" rel="noopener noreferrer">健康检查</a>

@@ -276,6 +276,17 @@ impl Options {
             return Err(AppError::bad_request("服务端已关闭旧版 IP 来源"));
         }
 
+        // 已发出的链接里写死了 ipSources，服务端改默认值对它们无效；
+        // 这个开关让调度域节点无视链接参数强制附带，用户不必重新订阅。
+        let mut ip_sources = ip_sources;
+        if config.axisnow_force
+            && !use_legacy_sources
+            && !config.axisnow_hosts.is_empty()
+            && !ip_sources.contains(&IpSource::Axisnow)
+        {
+            ip_sources.push(IpSource::Axisnow);
+        }
+
         let domain_sources = parse_domain_sources(
             get("domainSources").unwrap_or(config.default_domain_sources.as_str()),
         );
@@ -576,7 +587,79 @@ mod tests {
             dynamic_secret: String::new(),
             axisnow_hosts: Vec::new(),
             axisnow_nameserver: String::new(),
+            axisnow_force: false,
+            axisnow_store: std::path::PathBuf::new(),
         }
+    }
+
+    #[test]
+    fn axisnow_force_appends_to_explicit_source_list() {
+        let mut cfg = config();
+        cfg.axisnow_hosts = vec!["cf3w.alidns-3.com".into()];
+        cfg.axisnow_nameserver = "223.5.5.5".into();
+        cfg.axisnow_force = true;
+        cfg.axisnow_force = true;
+        let forced = Options::parse(
+            "domain=example.com&ipSources=vvhan",
+            "host".into(),
+            "id".into(),
+            &cfg,
+        )
+        .unwrap();
+        assert!(forced.ip_sources.contains(&IpSource::Axisnow));
+        assert!(forced.axis_dns.is_some());
+
+        cfg.axisnow_force = false;
+        let plain = Options::parse(
+            "domain=example.com&ipSources=vvhan",
+            "host".into(),
+            "id".into(),
+            &cfg,
+        )
+        .unwrap();
+        assert!(!plain.ip_sources.contains(&IpSource::Axisnow));
+        assert!(plain.axis_dns.is_none());
+
+        // 旧版兼容分支不掺入新来源
+        cfg.axisnow_force = true;
+        let legacy = Options::parse(
+            "domain=example.com&ipSources=",
+            "host".into(),
+            "id".into(),
+            &cfg,
+        )
+        .unwrap();
+        assert!(legacy.use_legacy_sources);
+        assert!(legacy.ip_sources.is_empty());
+        assert!(legacy.axis_dns.is_none());
+    }
+
+    #[test]
+    fn axisnow_dns_needs_both_hosts_and_source() {
+        let mut cfg = config();
+        cfg.axisnow_force = true;
+        cfg.axisnow_hosts = Vec::new();
+        let options = Options::parse(
+            "domain=example.com&ipSources=axisnow",
+            "host".into(),
+            "id".into(),
+            &cfg,
+        )
+        .unwrap();
+        assert!(options.axis_dns.is_none());
+
+        let mut cfg = config();
+        cfg.axisnow_hosts = vec!["cf3w.alidns-3.com".into()];
+        cfg.axisnow_nameserver = "223.5.5.5".into();
+        let options = Options::parse(
+            "domain=example.com&ipSources=axisnow&axisdns=no",
+            "host".into(),
+            "id".into(),
+            &cfg,
+        )
+        .unwrap();
+        assert!(options.ip_sources.contains(&IpSource::Axisnow));
+        assert!(options.axis_dns.is_none());
     }
 
     #[test]

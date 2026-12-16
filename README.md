@@ -150,6 +150,8 @@ Compose 默认将宿主机的 `6699` 映射到容器内的 `3000`，并且只绑
 | GET | `/{id}/sub` | 生成订阅，`domain` 必填 |
 | GET | `/health` | 健康检查 |
 | GET | `/api/status` | 缓存和限制状态，需密码登录 |
+| POST | `/api/axisnow-token` | 保存或清除 AxisNow API 密钥，需密码登录和 CSRF |
+| POST | `/api/axisnow-test` | 测试 AxisNow 连通性，需密码登录和 CSRF |
 | POST | `/test-optimize-api?url=` | 抓取并解析自定义列表，需密码登录和 CSRF |
 | POST | `/test-vps789` | 强制刷新 VPS789，需密码登录和 CSRF |
 | POST | `/test-bestproxy` | 逐个探测 BestProxy 端点，需密码登录和 CSRF |
@@ -198,6 +200,25 @@ dns:
 只写这三个键——`proxy-server-nameserver` 系列是 mihomo 专用于解析节点地址的通道，不碰系统解析；不会写 `enhanced-mode`、`fake-ip`、`nameserver`，以免接管客户端已有的 DNS 设置。用 `axisdns=off` 可在单条订阅链接上关掉这段，节点照常输出。
 
 `target=providers` 是给 `proxy-providers` 解析的裸节点列表，多一个顶层键会让整份配置失效，因此不追加 dns 段。Loon 和 sing-box 没有等价的「仅节点解析」开关，同样不追加。
+
+### 让已发出的链接也用上调度域
+
+订阅链接里写死了 `ipSources=...`，服务端改默认值对它们无效。设 `CF_SUB_AXISNOW_FORCE=true` 后，只要配了调度域，**所有**链接（旧链接也一样）自动附带调度域节点和 dns 段，用户不必重新订阅：
+
+```bash
+CF_SUB_AXISNOW_HOSTS=cf3w.alidns-3.com
+CF_SUB_AXISNOW_FORCE=true
+```
+
+默认 `false`，此时只有勾选了该来源的链接才含调度域节点。旧版兼容分支（`ipSources=` 空值）不受此开关影响。
+
+### 设置页的 API 密钥
+
+设置页新增「AxisNow 三网调度」一节，显示当前调度域、强制附带状态，并提供密钥输入框与**测试连接**按钮。密钥存进 `CF_SUB_AXISNOW_STORE`（默认 `/var/lib/cf-vps-sub/axisnow.json`，0600），页面只回显末 4 位，留空保存即删除。
+
+它**不写进** `/etc/cf-vps-sub.env`：那个文件是 systemd 的 `EnvironmentFile`，写进去会让订阅服务的进程环境凭空多持有一份密钥。测试连接走 `api_tokens_verifications`，返回只含令牌名称与状态，不含密钥本身。
+
+> Cloudflare 对 `api.axisnow.io` 的非浏览器 User-Agent 会下发 JS 人机验证，裸 `curl` 拿到的是 403 挑战页而不是 JSON。本服务发起的请求一律带浏览器 UA，自己排查时也要加。
 
 ## 订阅参数
 
@@ -262,6 +283,10 @@ curl 'https://your-vps.example.com/11111111-2222-3333-4444-555555555555/sub?doma
 - `CF_SUB_COOKIE_SECURE`：HTTPS 部署时设为 `true`。
 - `CF_SUB_REQUIRE_AUTH_SUB`：是否要求订阅也登录。
 - `CF_SUB_OBFUSCATE_SUB`：订阅混淆的服务端默认值，默认 `true`；只决定页面生成的链接写法，服务端两种形式都接受。
+- `CF_SUB_AXISNOW_HOSTS`：AxisNow 调度域，逗号分隔最多 5 个；留空即关闭该来源。
+- `CF_SUB_AXISNOW_NAMESERVER`：写进 mihomo `dns:` 段的解析器，默认 `223.5.5.5`。
+- `CF_SUB_AXISNOW_FORCE`：`true` 时所有链接自动附带调度域节点，默认 `false`。
+- `CF_SUB_AXISNOW_STORE`：API 密钥文件位置，默认 `/var/lib/cf-vps-sub/axisnow.json`。
 - `CF_SUB_TEMPLATE_FORMAT`：模板订阅的服务端默认格式，默认 `false`（全内联，兼容所有客户端）；`true` 才用 proxy-providers。页面开关和链接上的 `fmt=new|old` 都能覆盖它。
 - `CF_SUB_INLINE_RULESETS`：旧格式是否内联远程规则集，默认 `false`；`true` 时由 VPS 抓取公开规则文件展开成 `rules:`，链接上的 `rs=inline|none` 可覆盖。
 - `CF_SUB_MAX_NODES`：最终节点上限，默认 5000。

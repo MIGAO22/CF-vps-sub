@@ -33,6 +33,7 @@ pub struct AppState {
     pub auth: Auth,
     pub update_checker: UpdateChecker,
     pub rulesets: RuleSets,
+    pub axisnow: axisnow::TokenStore,
 }
 
 impl AppState {
@@ -41,6 +42,7 @@ impl AppState {
         let auth = Auth::new(config.clone())?;
         let update_checker = UpdateChecker::new(fetcher.clone());
         let rulesets = RuleSets::new(fetcher.clone());
+        let axisnow = axisnow::TokenStore::new(config.axisnow_store.clone());
         Ok(Self {
             sources: Sources::new(config.clone(), fetcher.clone()),
             auth,
@@ -48,6 +50,7 @@ impl AppState {
             rulesets,
             config,
             fetcher,
+            axisnow,
         })
     }
 }
@@ -62,6 +65,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/status", get(status))
         .route("/api/update", get(check_update))
         .route("/api/password", post(change_password))
+        .route("/api/axisnow-token", post(save_axisnow_token))
+        .route("/api/axisnow-test", post(test_axisnow_token))
         .route("/test-optimize-api", post(test_optimize_api))
         .route("/test-vps789", post(test_vps789))
         .route("/test-bestproxy", post(test_bestproxy))
@@ -410,6 +415,14 @@ async fn status(State(state): State<AppState>, headers: HeaderMap) -> AppResult<
             "password_enabled": state.auth.password_enabled(),
             "subscription_requires_auth": state.config.require_auth_sub,
         },
+        "axisnow": {
+            "hosts": state.config.axisnow_hosts,
+            "nameserver": state.config.axisnow_nameserver,
+            "force": state.config.axisnow_force,
+            "token_configured": state.axisnow.tail().is_some(),
+            "token_tail": state.axisnow.tail(),
+            "store": state.config.axisnow_store.display().to_string(),
+        },
     })))
 }
 
@@ -446,6 +459,59 @@ async fn change_password(
         .change_password(&form.new_password)
         .map_err(AppError::internal)?;
     Ok(web::json_response(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct AxisnowTokenForm {
+    token: String,
+    csrf_token: String,
+}
+
+async fn save_axisnow_token(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Form(form): Form<AxisnowTokenForm>,
+) -> AppResult<Response> {
+    require_admin(&state, &headers)?;
+    require_csrf(
+        &state,
+        &headers,
+        &CsrfForm {
+            csrf_token: form.csrf_token,
+        },
+    )?;
+    let value = form.token.trim();
+    if value.len() > 4096 {
+        return Err(AppError::bad_request("密钥过长"));
+    }
+    // 空白即删除，让页面上的「清除」和「保存」共用一个接口
+    state
+        .axisnow
+        .set((!value.is_empty()).then_some(value))
+        .map_err(AppError::internal)?;
+    Ok(web::json_response(json!({
+        "ok": true,
+        "configured": state.axisnow.tail().is_some(),
+        "tail": state.axisnow.tail(),
+    })))
+}
+
+async fn test_axisnow_token(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Form(form): Form<CsrfForm>,
+) -> AppResult<Response> {
+    require_admin(&state, &headers)?;
+    require_csrf(&state, &headers, &form)?;
+    let Some(token) = state.axisnow.token() else {
+        return Ok(web::json_response(json!({
+            "ok": false,
+            "reason": "还没有保存密钥",
+        })));
+    };
+    Ok(web::json_response(
+        axisnow::verify(&state.fetcher, &token).await,
+    ))
 }
 
 async fn test_optimize_api(

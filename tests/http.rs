@@ -51,6 +51,8 @@ fn config(password: bool) -> Arc<Config> {
         dynamic_secret: String::new(),
         axisnow_hosts: Vec::new(),
         axisnow_nameserver: String::new(),
+        axisnow_force: false,
+        axisnow_store: std::path::PathBuf::new(),
     })
 }
 
@@ -636,4 +638,69 @@ async fn axisnow_stays_inert_without_hosts() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert!(yaml_value(&yaml)["dns"].is_null());
+}
+
+#[tokio::test]
+async fn axisnow_force_reaches_links_that_never_selected_it() {
+    let mut config = (*config(false)).clone();
+    config.axisnow_hosts = vec!["cf3w.alidns-3.com".into()];
+    config.axisnow_nameserver = "223.5.5.5".into();
+    config.axisnow_force = true;
+    let (status, yaml) = fetch(
+        router(AppState::new(Arc::new(config)).unwrap()),
+        "/id/sub?domain=worker.example.com&epd=no&ipSources=unknown&target=clash",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let value = yaml_value(&yaml);
+    assert_eq!(
+        value["proxies"][0]["server"].as_str(),
+        Some("cf3w.alidns-3.com")
+    );
+    assert_eq!(
+        value["dns"]["proxy-server-nameserver-policy"]["cf3w.alidns-3.com"].as_str(),
+        Some("223.5.5.5")
+    );
+}
+
+#[tokio::test]
+async fn axisnow_token_routes_are_guarded() {
+    for uri in ["/api/axisnow-token", "/api/axisnow-test"] {
+        let mut request = Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from("token=x&csrf_token=wrong"))
+            .unwrap();
+        request.extensions_mut().insert(ConnectInfo(
+            "127.0.0.1:12345".parse::<SocketAddr>().unwrap(),
+        ));
+        let response = app(true).oneshot(request).await.unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::UNAUTHORIZED,
+            "{uri} 未登录却被接受"
+        );
+    }
+}
+
+#[tokio::test]
+async fn status_reports_axisnow_without_leaking_the_token() {
+    let mut config = (*config(false)).clone();
+    config.axisnow_hosts = vec!["cf3w.alidns-3.com".into()];
+    config.axisnow_nameserver = "223.5.5.5".into();
+    config.axisnow_force = true;
+    let (status, body) = fetch(
+        router(AppState::new(Arc::new(config)).unwrap()),
+        "/api/status",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let value: Value = serde_json::from_str(&body).unwrap();
+    let ax = &value["axisnow"];
+    assert_eq!(ax["hosts"][0].as_str(), Some("cf3w.alidns-3.com"));
+    assert_eq!(ax["force"].as_bool(), Some(true));
+    // 没有会话时不该有任何密钥状态可泄露
+    assert_eq!(ax["token_configured"].as_bool(), Some(false));
+    assert!(ax["token_tail"].is_null());
 }

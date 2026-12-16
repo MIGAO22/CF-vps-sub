@@ -182,6 +182,7 @@
             if (persist !== false) {
                 try { localStorage.setItem('cfSubPage', showSettings ? 'settings' : 'home'); } catch (error) {}
             }
+            if (showSettings) loadAxisnowStatus();
             window.scrollTo({ top: 0, behavior: 'smooth' });
         }
 
@@ -234,6 +235,95 @@
                 setTimeout(function () { window.location.href = (document.querySelector('meta[name="base-path"]').content || '') + '/'; }, 800);
             } catch (error) {
                 if (status) status.textContent = '修改失败：' + error.message;
+            }
+        }
+
+        async function loadAxisnowStatus() {
+            const hosts = document.getElementById('axisnowHosts');
+            if (!hosts) return;
+            const force = document.getElementById('axisnowForce');
+            const state = document.getElementById('axisnowTokenState');
+            try {
+                const response = await fetch('api/status', { credentials: 'same-origin' });
+                if (!response.ok) {
+                    hosts.textContent = '登录后查看';
+                    return;
+                }
+                const data = await response.json();
+                const ax = data.axisnow || {};
+                hosts.textContent = (ax.hosts && ax.hosts.length)
+                    ? ax.hosts.join(' ， ')
+                    : '未配置（CF_SUB_AXISNOW_HOSTS 留空）';
+                if (force) {
+                    force.textContent = ax.force
+                        ? '已开启：所有订阅链接自动附带调度域节点'
+                        : '未开启：仅勾选该来源的链接生效';
+                }
+                if (state) {
+                    state.textContent = ax.token_configured
+                        ? ('已保存，尾号 ' + ax.token_tail)
+                        : '未保存';
+                }
+            } catch (error) {
+                hosts.textContent = '读取失败：' + error.message;
+            }
+        }
+
+        function axisnowCsrf() {
+            const meta = document.querySelector('meta[name="csrf-token"]');
+            return meta ? meta.content : '';
+        }
+
+        async function saveAxisnowToken() {
+            const status = document.getElementById('axisnowStatus');
+            const box = document.getElementById('axisnowToken');
+            const value = box ? box.value.trim() : '';
+            if (value.length > 4096) {
+                if (status) status.textContent = '密钥过长，请确认粘贴完整。';
+                return;
+            }
+            try {
+                const response = await fetch('api/axisnow-token', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: new URLSearchParams({ csrf_token: axisnowCsrf(), token: value })
+                });
+                const data = await response.json();
+                if (!response.ok || !data.ok) {
+                    throw new Error(data.error || data.message || '保存失败');
+                }
+                if (box) box.value = '';
+                if (status) {
+                    status.textContent = data.configured
+                        ? ('已保存，尾号 ' + data.tail + '。输入框已清空。')
+                        : '已清除服务器上保存的密钥。';
+                }
+                loadAxisnowStatus();
+            } catch (error) {
+                if (status) status.textContent = '保存失败：' + error.message;
+            }
+        }
+
+        async function testAxisnowToken() {
+            const status = document.getElementById('axisnowStatus');
+            if (status) status.textContent = '正在连接 AxisNow…';
+            try {
+                const response = await fetch('api/axisnow-test', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: new URLSearchParams({ csrf_token: axisnowCsrf() })
+                });
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || '请求失败');
+                if (status) {
+                    status.textContent = data.ok
+                        ? ('连接正常：令牌「' + (data.name || '-') + '」状态 ' + (data.status || 'active') + '。')
+                        : ('不通：' + (data.reason || '未知原因') + (data.code ? '（错误码 ' + data.code + '）' : ''));
+                }
+            } catch (error) {
+                if (status) status.textContent = '测试失败：' + error.message;
             }
         }
 

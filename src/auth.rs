@@ -325,6 +325,8 @@ mod tests {
             dynamic_secret: String::new(),
             axisnow_hosts: Vec::new(),
             axisnow_nameserver: String::new(),
+            axisnow_force: false,
+            axisnow_store: std::path::PathBuf::new(),
         })
     }
 
