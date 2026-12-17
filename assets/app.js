@@ -534,6 +534,7 @@
                 if (cert.state === 'valid' && note) {
                     const until = cert.expire ? new Date(cert.expire * 1000).toLocaleDateString() : '未知';
                     note.textContent = '端点 ' + (data.domain || '-') + '，回源 ' + (data.origin || '-')
+                        + '，生效 SNI ' + (data.sni_in_use || '-') + '（来自' + (data.sni_source || '未设置') + '）'
                         + '，所有权 ' + (data.verified || '-') + '，证书有效（'
                         + (cert.organization || cert.issuer || '公网 CA') + '，到期 ' + until + '）。';
                 }

@@ -340,7 +340,7 @@ curl 'https://your-vps.example.com/11111111-2222-3333-4444-555555555555/sub?doma
 - `CF_SUB_AXISNOW_HOSTS`：AxisNow 调度域，逗号分隔最多 5 个；留空即关闭该来源。
 - `CF_SUB_AXISNOW_NAMESERVER`：写进 mihomo `dns:` 段的解析器，默认 `223.5.5.5`。
 - `CF_SUB_AXISNOW_FORCE`：`true` 时所有链接自动附带调度域节点，默认 `false`。
-- `CF_SUB_AXISNOW_SNI`：提供商节点的 SNI/Host（你在 AxisNow 注册的端点域名）。留空则提供商线路沿用链接里的 `domain=`，实际连不通。
+- `CF_SUB_AXISNOW_SNI`：提供商节点的 SNI/Host（你在 AxisNow 注册的端点域名）。**只在设置页没填端点域名时生效**——页面上的值优先，否则你在 UI 里改了却不生效、还看不出来。`/api/status` 的 `axisnow.sni_source` 会写明当前生效值来自「页面」还是「环境变量」。留空且页面也没填时，提供商线路沿用链接里的 `domain=`，实际连不通。
 - `CF_SUB_AXISNOW_STORE`：API 密钥文件位置，默认 `/var/lib/cf-vps-sub/axisnow.json`。
 - `CF_SUB_TEMPLATE_FORMAT`：模板订阅的服务端默认格式，默认 `false`（全内联，兼容所有客户端）；`true` 才用 proxy-providers。页面开关和链接上的 `fmt=new|old` 都能覆盖它。
 - `CF_SUB_INLINE_RULESETS`：旧格式是否内联远程规则集，默认 `false`；`true` 时由 VPS 抓取公开规则文件展开成 `rules:`，链接上的 `rs=inline|none` 可覆盖。

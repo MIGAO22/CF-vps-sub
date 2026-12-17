@@ -47,11 +47,24 @@ impl EndpointStore {
             .clone()
     }
 
-    /// 提供商节点实际该用的 SNI：优先环境变量，其次页面上填的端点域名。
+    /// 提供商节点实际该用的 SNI：页面上填的端点域名优先，环境变量兜底。
+    /// 反过来会埋坑——用户在设置页改了、页面也显示新值，节点却仍用旧的。
     pub fn sni(&self, configured: Option<&str>) -> Option<String> {
-        configured
-            .map(ToString::to_string)
-            .or_else(|| self.get().domain.into_option())
+        self.get()
+            .domain
+            .into_option()
+            .or_else(|| configured.map(ToString::to_string))
+    }
+
+    /// 界面要能说清当前生效的值来自哪里。
+    pub fn sni_source(&self, configured: Option<&str>) -> &'static str {
+        if !self.get().domain.is_empty() {
+            "页面"
+        } else if configured.is_some_and(|value| !value.is_empty()) {
+            "环境变量"
+        } else {
+            "未设置"
+        }
     }
 
     pub fn set(&self, domain: &str, origin: &str) -> anyhow::Result<Endpoint> {
@@ -184,12 +197,22 @@ mod tests {
         let reopened = EndpointStore::new(file.clone());
         assert_eq!(reopened.get().domain, "cfaxn.1100.loc.cc");
         assert_eq!(reopened.get().origin, "hkcfxp.1100.loc.cc");
-        // 环境变量优先，页面值兜底
+        // 页面值优先，环境变量只在页面没填时兜底
         assert_eq!(
             reopened.sni(Some("env.example.com")).as_deref(),
-            Some("env.example.com")
+            Some("cfaxn.1100.loc.cc")
         );
         assert_eq!(reopened.sni(None).as_deref(), Some("cfaxn.1100.loc.cc"));
+        assert_eq!(reopened.sni_source(Some("env.example.com")), "页面");
+        let unset = EndpointStore::new(path("empty"));
+        assert_eq!(unset.sni_source(Some("env.example.com")), "环境变量");
+        assert_eq!(
+            unset.sni(Some("env.example.com")).as_deref(),
+            Some("env.example.com")
+        );
+        assert_eq!(unset.sni_source(None), "未设置");
+        assert_eq!(unset.sni(None), None);
+        let _ = std::fs::remove_file(unset.path.clone());
         reopened.clear().unwrap();
         assert!(!file.exists());
         assert_eq!(reopened.sni(None), None);

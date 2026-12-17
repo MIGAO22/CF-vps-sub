@@ -469,6 +469,9 @@ async fn status(State(state): State<AppState>, headers: HeaderMap) -> AppResult<
             "nameserver": state.config.axisnow_nameserver,
             "force": state.config.axisnow_force,
             "sni": state.provider_sni(),
+            "sni_source": state
+                .endpoint
+                .sni_source(state.config.axisnow_sni.as_deref()),
             "token_configured": state.axisnow.tail().is_some(),
             "token_tail": state.axisnow.tail(),
             "store": state.config.axisnow_store.display().to_string(),
@@ -885,6 +888,9 @@ async fn endpoint_status(
         "domain": saved.domain,
         "origin": saved.origin,
         "sni_in_use": state.provider_sni(),
+        "sni_source": state
+            .endpoint
+            .sni_source(state.config.axisnow_sni.as_deref()),
         "cf_tokens": state.cf.list(),
     });
     // 没填端点域名时不碰远端，免得首页加载被三次外部请求拖住
