@@ -240,7 +240,16 @@ CF_SUB_AXISNOW_FORCE=true
 
 主页「优选 IP 来源」下方新增 **AxisNow 边缘市场** 区块，列出平台上全部公开提供商，按钮上依次标注**免费流量额度**和**延迟**（如 `cloudbays · 不限流量 · 201ms`），悬停可看说明、订阅人数和调度域。点一下即订阅（用设置页保存的 API 令牌调 `tenant_subscriptions`），再点一下取消选择；结果存在 `/var/lib/cf-vps-sub/market.json`。
 
-延迟是**服务器到该提供商边缘的 ICMP ping 平均 RTT**，每 10 分钟重测一次，`/api/market` 里叫 `latency_ms`。三点限制要清楚：它不是用户本地到边缘的延迟；不含边缘回源到你服务器那一段；AxisNow 自己的大陆拨测接口（`public/market-listings/{uuid}/domains/{domain}/probe-status`）目前所有条目 `avg_connect_latency` 都返回 0，所以只能服务端测。测不到的显示 `测速中`，页面会在 5 秒后自动补一次轮询。ping 走系统 `ping -c 3 -W 2`，主机名先经 `safe_host` 白名单校验（只允许字母数字点横杠、不得以 `-` 开头），不合法就不 spawn 命令。
+延迟是**服务器到该提供商边缘的 ICMP ping 平均 RTT**，每 10 分钟重测一次，`/api/market` 里叫 `latency_ms`。三点限制要清楚：它不是用户本地到边缘的延迟；不含边缘回源到你服务器那一段；AxisNow 自己的大陆拨测接口（`public/market-listings/{uuid}/domains/{domain}/probe-status`）目前所有条目 `avg_connect_latency` 都返回 0，所以只能服务端测。测不到的显示 `测速中`，页面会在 5 秒后自动补一次轮询；**已经测过但失败**的显示 `不可测`（`latency_known` 为真），不会无限轮询。
+
+ping 需要**非特权 ICMP 套接字**：服务在 `CapabilityBoundingSet=` 为空的沙箱里跑，拿不到 `CAP_NET_RAW`，所以只能走 `SOCK_DGRAM/IPPROTO_ICMP`。部分主机（尤其 VPS 供应商的加固镜像）把 `net.ipv4.ping_group_range` 设成 `1 0`，等于禁用它，iputils 会退回 SOCK_RAW 然后被沙箱拒绝。这时加一条 sysctl 即可，不必放松服务的能力集：
+
+```bash
+printf 'net.ipv4.ping_group_range = 0 2147483647\n' | sudo tee /etc/sysctl.d/99-cf-vps-sub-ping.conf
+sudo sysctl --system
+```
+
+不配也不会影响其他功能，只是市场列表的延迟列一直显示 `不可测`。ping 走系统 `ping -c 3 -W 2`，主机名先经 `safe_host` 白名单校验（只允许字母数字点横杠、不得以 `-` 开头），不合法就不 spawn 命令。
 
 被选中的提供商会作为节点输出，并**单独汇总成一个 `AxisNow提供商` select 分组**，只含这些线路；顶层 `PROXY` 引用该分组而不是逐个列节点，所以在客户端里可以整组切换。节点名以 `AxisNow-` 开头，与自己的调度域（`三网优选`）互不混淆。
 

@@ -214,6 +214,15 @@ impl PingCache {
             .and_then(|entry| entry.ms)
     }
 
+    /// 有新鲜的探测记录（无论成败）。用来区分「还在测」和「测过了但测不到」，
+    /// 否则主机禁用 ICMP 时界面会永远显示测速中。
+    pub fn known(&self, host: &str) -> bool {
+        let guard = self.inner.lock().unwrap_or_else(|error| error.into_inner());
+        guard
+            .get(host)
+            .is_some_and(|entry| entry.at.elapsed() < PING_TTL)
+    }
+
     pub fn stale(&self, host: &str) -> bool {
         let guard = self.inner.lock().unwrap_or_else(|error| error.into_inner());
         match guard.get(host) {
@@ -399,6 +408,9 @@ rtt min/avg/max/mdev = 196.737/201.287/205.837/4.550 ms\n";
         cache.store("dead.example.com", None);
         assert!(!cache.stale("dead.example.com"));
         assert_eq!(cache.peek("dead.example.com"), None);
+        // 测过但失败 = known 为真，界面据此显示「不可测」而不是一直「测速中」
+        assert!(cache.known("dead.example.com"));
+        assert!(!cache.known("a.example.com.nobody.polled"));
     }
 
     #[tokio::test]

@@ -613,6 +613,7 @@ async fn market_list(State(state): State<AppState>, headers: HeaderMap) -> AppRe
                 } else {
                     state.ping.peek(&host)
                 },
+                "latency_known": !host.is_empty() && state.ping.known(&host),
             })
         })
         .collect();

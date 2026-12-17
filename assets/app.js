@@ -351,7 +351,7 @@
                 if (!data.ok) throw new Error(data.error || '读取失败');
                 const items = data.items || [];
                 // 首次进入时后台还在 ping，补一次轮询把数字填上；只补一次，避免循环打接口
-                if (items.some(function (item) { return !item.latency_ms; })) {
+                if (items.some(function (item) { return !item.latency_known; })) {
                     if (!marketPingRetried) {
                         marketPingRetried = true;
                         setTimeout(function () { loadMarket(); }, 5000);
@@ -366,7 +366,9 @@
                     button.className = 'tls-mode-btn' + (item.selected ? ' active' : '');
                     button.setAttribute('data-action', 'toggleMarketProvider');
                     button.setAttribute('data-args', JSON.stringify([item.uuid, !item.selected, item.invite_code || '']));
-                    const ping = item.latency_ms ? (item.latency_ms + 'ms') : '测速中';
+                    const ping = item.latency_ms
+                        ? (item.latency_ms + 'ms')
+                        : (item.latency_known ? '不可测' : '测速中');
                     button.textContent = item.name + ' · ' + item.quota + ' · ' + ping;
                     button.title = (item.title || '') + '\n' + String(item.description || '').slice(0, 200)
                         + '\n订阅人数 ' + item.subscribed_count + '\n调度域 ' + (item.domains || []).join('，')
