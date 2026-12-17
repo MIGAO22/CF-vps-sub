@@ -430,6 +430,11 @@
             endpointAuto = auto;
             clearTimeout(endpointTimer);
             endpointTimer = setTimeout(autoSaveEndpoint, 900);
+            // 换了域名就等于换了机器，旧域名上攒下来的结论不能接着用
+            setupForced = false;
+            originChecked = '';
+            refreshSetupBtn();
+            if (endpointChecks[origin]) paintOriginHint(origin); else scheduleOriginCheck();
         }
 
         async function autoSaveEndpoint() {
@@ -453,7 +458,11 @@
         function setupEndpointSync() {
             const home = document.getElementById('domain');
             const domainBox = document.getElementById('endpointDomain');
+            const pathBox = document.getElementById('customPath');
             if (home) home.addEventListener('input', syncEndpointFromOrigin);
+            if (pathBox) {
+                pathBox.addEventListener('change', function () { originChecked = ''; scheduleOriginCheck(); });
+            }
             if (domainBox) {
                 domainBox.addEventListener('input', function () { endpointAuto = ''; });
             }
@@ -461,10 +470,107 @@
 
         let cfPicked = '';
         let marketPingRetried = false;
+        // origin -> 最近一次回源体检结论，来源是后端映射表和本页探测
+        let endpointChecks = {};
+        let originTimer = null;
+        let originChecked = '';
+        let setupForced = false;
+
+        function checkMark(level) {
+            if (level === 'live') return '✅';
+            if (level === 'dead') return '❌';
+            if (level === 'unknown') return '⚠️';
+            return '';
+        }
+
+        function noteKind(text) {
+            const box = document.getElementById('endpointStatus');
+            if (!box) return;
+            box.classList.toggle('bad', text.indexOf('❌') >= 0);
+            box.classList.toggle('warn', text.indexOf('⚠️') >= 0);
+        }
+
+        function originHint(text, kind) {
+            const box = document.getElementById('domainHint');
+            if (!box) return;
+            box.textContent = text || '';
+            box.classList.toggle('bad', kind === 'bad');
+            box.classList.toggle('warn', kind === 'warn');
+        }
+
+        function currentPath() {
+            const box = document.getElementById('customPath');
+            return box && box.value ? box.value : '/';
+        }
+
+        function scheduleOriginCheck() {
+            const home = document.getElementById('domain');
+            if (!home) return;
+            const origin = home.value.trim().toLowerCase();
+            if (!isHost(origin)) { originHint(''); return; }
+            const key = origin + '|' + currentPath();
+            if (key === originChecked) return;
+            clearTimeout(originTimer);
+            originTimer = setTimeout(function () { runOriginCheck(key); }, 1200);
+        }
+
+        async function runOriginCheck(key) {
+            const at = key.indexOf('|');
+            const origin = key.slice(0, at);
+            const path = key.slice(at + 1);
+            originHint('正在体检回源 ' + origin + ' 上有没有 ' + path + '…', '');
+            try {
+                const data = await postEndpoint('api/origin-check', { domain: origin, path: path });
+                originChecked = key;
+                endpointChecks[origin] = data.checked;
+                paintOriginHint(origin);
+            } catch (error) {
+                originHint('回源体检没做成：' + error.message, 'warn');
+            }
+        }
+
+        // 回源域名是这次最容易搞错的一栏：换服务器后首页留着旧域名，
+        // 提供商节点会整组不通，而旧面板只会显示「证书已就绪」。
+        function paintOriginHint(origin) {
+            const hit = endpointChecks[origin];
+            const saved = (endpointSaved || '').split('|');
+            const parts = [];
+            if (hit && hit.level) parts.push(hit.mark + ' ' + (hit.summary || '回源体检：' + hit.level));
+            if (saved.length === 2 && saved[1] && saved[1] !== origin) {
+                parts.push('⚠️ 提供商回源还指着 ' + saved[1] + '，改完记得点「配置回源」。');
+            }
+            originHint(parts.join(' '), hit && hit.level === 'dead' ? 'bad' : (parts.length ? 'warn' : ''));
+            refreshSetupBtn();
+        }
+
+        function refreshSetupBtn() {
+            const btn = document.querySelector('[data-action="runEndpointSetup"]');
+            if (!btn) return;
+            const origin = ((document.getElementById('endpointOrigin') || {}).value || '').trim().toLowerCase();
+            const hit = endpointChecks[origin];
+            if (hit && hit.level === 'dead') {
+                btn.textContent = setupForced ? '回源可疑，确认写入' : '⚠️ 回源疑似无服务';
+            } else {
+                btn.textContent = '配置回源';
+            }
+        }
+
+        function verifyLine(verify) {
+            if (!verify || !verify.level) return '';
+            return ' 回源体检：' + verify.mark + ' ' + verify.summary;
+        }
+
+        function rememberCheck(verify) {
+            if (!verify || !verify.level) return;
+            const origin = (verify.signals && verify.signals.origin) || '';
+            if (origin) endpointChecks[origin] = verify;
+        }
 
         function endpointNote(text) {
             const box = document.getElementById('endpointStatus');
-            if (box) box.textContent = text;
+            if (!box) return;
+            box.textContent = text;
+            noteKind(text);
         }
 
         async function postEndpoint(action, fields) {
@@ -478,7 +584,10 @@
             });
             const data = await response.json();
             if (!response.ok || data.ok !== true) {
-                throw new Error(data.reason || data.error || ('HTTP ' + response.status));
+                const error = new Error(data.reason || data.error || ('HTTP ' + response.status));
+                // 调用方要靠 need_force 区分「体检挡住」和「真失败」，别把载荷丢了
+                error.payload = data;
+                throw error;
             }
             return data;
         }
@@ -544,13 +653,28 @@
         }
 
         async function runEndpointSetup() {
-            endpointNote('配置回源中：校验所有权、补 TXT、建端点域…');
+            endpointNote('配置回源中：先体检回源上有没有你的服务，再校验所有权、补 TXT、建端点域…');
             try {
-                const data = await postEndpoint('api/endpoint-setup', { uuid: cfPicked });
-                endpointNote('回源配置完成 —— ' + renderSteps(data.steps));
+                const data = await postEndpoint('api/endpoint-setup', {
+                    uuid: cfPicked,
+                    path: currentPath(),
+                    force: setupForced ? '1' : ''
+                });
+                setupForced = false;
+                rememberCheck(data.verify);
+                endpointNote('回源配置完成 —— ' + renderSteps(data.steps) + verifyLine(data.verify));
                 loadEndpointPanel(true);
             } catch (error) {
-                endpointNote('配置回源失败：' + error.message);
+                const hit = error.payload && error.payload.need_force;
+                if (hit) {
+                    setupForced = true;
+                    rememberCheck(error.payload.verify);
+                    endpointNote('❌ 没有写入 AxisNow：' + error.payload.reason
+                        + ' 确认这台机器上就是你的代理服务器、只是想强行写入的话，再点一次这个按钮。');
+                    refreshSetupBtn();
+                } else {
+                    endpointNote('配置回源失败：' + error.message);
+                }
             }
         }
 
@@ -600,8 +724,25 @@
                 renderCfTokens(data.cf_tokens || []);
                 (data.mappings || []).forEach(function (item) {
                     endpointMappings[item.origin] = item.domain;
+                    if (item.check) {
+                        endpointChecks[item.origin] = {
+                            level: item.check,
+                            summary: item.check_text,
+                            mark: checkMark(item.check)
+                        };
+                    }
                 });
+                if (data.check && data.check.origin && data.check.check) {
+                    endpointChecks[data.check.origin] = {
+                        level: data.check.check,
+                        summary: data.check.check_text,
+                        mark: checkMark(data.check.check)
+                    };
+                }
                 endpointSaved = (data.domain || '') + '|' + (data.origin || '');
+                const home = document.getElementById('domain');
+                const shown = ((home && home.value) || data.origin || '').trim().toLowerCase();
+                if (shown) paintOriginHint(shown);
                 const cert = data.cert || {};
                 const btn = document.getElementById('certIssueBtn');
                 if (btn) {

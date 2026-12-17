@@ -8,6 +8,7 @@ use crate::{
     fetch::{Fetcher, decode_text},
     market,
     options::{Options, Target, expand_obfuscated_query},
+    origin,
     rulesets::{self, RuleSets},
     sources::{Sources, parse_address_text},
     subscription, templates, web,
@@ -95,6 +96,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/cf-token-remove", post(remove_cf_token))
         .route("/api/endpoint", post(save_endpoint))
         .route("/api/endpoint-status", get(endpoint_status))
+        .route("/api/origin-check", post(origin_check))
         .route("/api/endpoint-setup", post(endpoint_setup))
         .route("/api/cert-issue", post(cert_issue))
         .route("/test-optimize-api", post(test_optimize_api))
@@ -485,6 +487,7 @@ async fn status(State(state): State<AppState>, headers: HeaderMap) -> AppResult<
             "domain": state.endpoint.get().domain,
             "origin": state.endpoint.get().origin,
             "cf_tokens": state.cf.list(),
+            "check": state.endpoint.last_check(),
         },
     })))
 }
@@ -897,6 +900,7 @@ async fn endpoint_status(
         "cf_tokens": state.cf.list(),
         // 前端靠这张表在切换首页域名时取回以前用过的端点名
         "mappings": saved.mappings.clone(),
+        "check": state.endpoint.last_check(),
         "suggested": endpoint::derive_endpoint(&saved.origin),
     });
     // 没填端点域名时不碰远端，免得首页加载被三次外部请求拖住
@@ -929,9 +933,49 @@ async fn endpoint_status(
 }
 
 #[derive(Debug, Deserialize)]
+struct OriginCheckForm {
+    csrf_token: String,
+    domain: String,
+    path: Option<String>,
+}
+
+/// 回源体检。首页域名一改就调它，指错机器时当场说话，而不是等订阅下发到客户端才发现。
+async fn origin_check(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Form(form): Form<OriginCheckForm>,
+) -> AppResult<Response> {
+    require_admin(&state, &headers)?;
+    require_csrf(
+        &state,
+        &headers,
+        &CsrfForm {
+            csrf_token: form.csrf_token,
+        },
+    )?;
+    let cf = state.cf.token(None);
+    let report = origin::check(
+        &state.fetcher,
+        &form.domain,
+        form.path.as_deref().unwrap_or("/"),
+        cf.as_deref(),
+    )
+    .await;
+    state
+        .endpoint
+        .record_check(&form.domain, report.level.as_str(), &report.summary);
+    Ok(web::json_response(json!({
+        "ok": true,
+        "checked": report.to_json(),
+    })))
+}
+
+#[derive(Debug, Deserialize)]
 struct SetupForm {
     csrf_token: String,
     uuid: Option<String>,
+    path: Option<String>,
+    force: Option<String>,
 }
 
 /// 第一步：让域名可以回源。补所有权验证 TXT、确认端点域存在，不碰证书。
@@ -960,6 +1004,32 @@ async fn endpoint_setup(
     if domain.is_empty() || origin.is_empty() {
         return Err(AppError::bad_request("先填写端点域名和回源域名"));
     }
+    // 先把「回源那台机器上到底有没有你的服务」问清楚再动 AxisNow。
+    // 以前这一步是空的：规则写进去就报「回源配置完成」，指错机器时 6 个提供商节点
+    // 一起不通，而面板显示的是证书已就绪——用户完全没有线索。
+    let report = crate::origin::check(
+        &state.fetcher,
+        &origin,
+        form.path.as_deref().unwrap_or("/"),
+        Some(&cf),
+    )
+    .await;
+    state
+        .endpoint
+        .record_check(&origin, report.level.as_str(), &report.summary);
+    let forced = form
+        .force
+        .as_deref()
+        .is_some_and(|value| matches!(value, "1" | "yes" | "true"));
+    if report.level == crate::origin::Level::Dead && !forced {
+        return Ok(web::json_response(json!({
+            "ok": false,
+            "need_force": true,
+            "reason": report.summary,
+            "verify": report.to_json(),
+        })));
+    }
+    let verdict = report.to_json();
     let zones = cloudflare::probe(&state.fetcher, &cf)
         .await
         .map_err(AppError::bad_request)?;
@@ -1022,10 +1092,24 @@ async fn endpoint_setup(
             steps.push(json!({ "step": "端点域", "state": "已创建", "uuid": uuid }));
         }
     }
+    let verdict_text = if report.level == crate::origin::Level::Live {
+        "有应答"
+    } else if report.level == crate::origin::Level::Unknown {
+        "证据不足"
+    } else if forced {
+        "已强制写入"
+    } else {
+        "无服务"
+    };
+    steps.insert(
+        0,
+        json!({ "step": format!("回源体检 {}", report.level.mark()), "state": verdict_text }),
+    );
     Ok(web::json_response(json!({
         "ok": true,
         "zone": zone,
         "steps": steps,
+        "verify": verdict,
         "sni_in_use": state.provider_sni(),
     })))
 }

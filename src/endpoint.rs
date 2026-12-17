@@ -26,6 +26,13 @@ pub struct Endpoint {
 pub struct OriginMapping {
     pub origin: String,
     pub domain: String,
+    /// 最后一次回源体检的结论（live/unknown/dead），面板重启后还能看见上次是怎么判的。
+    #[serde(default)]
+    pub check: String,
+    #[serde(default)]
+    pub check_text: String,
+    #[serde(default)]
+    pub checked_at: i64,
 }
 
 #[derive(Debug, Clone)]
@@ -114,6 +121,47 @@ impl EndpointStore {
             .count()
     }
 
+    /// 把一次回源体检的结论挂到对应源站上。没有这条映射就不写，
+    /// 免得给一个还没配过回源的域名凭空留下记录。
+    pub fn record_check(&self, origin: &str, level: &str, text: &str) -> Option<Endpoint> {
+        let origin = origin.trim().to_ascii_lowercase();
+        let mut endpoint = self.get();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|since| since.as_secs() as i64)
+            .unwrap_or_default();
+        let mut hit = false;
+        for item in &mut endpoint.mappings {
+            if item.origin == origin {
+                item.check = level.to_string();
+                item.check_text = text.to_string();
+                item.checked_at = now;
+                hit = true;
+            }
+        }
+        if !hit {
+            return None;
+        }
+        if !self.path.as_os_str().is_empty() {
+            persist(&self.path, &endpoint).ok();
+        }
+        *self
+            .inner
+            .write()
+            .unwrap_or_else(|error| error.into_inner()) = endpoint.clone();
+        Some(endpoint)
+    }
+
+    /// 当前生效源站上一次的体检结论。
+    pub fn last_check(&self) -> Option<OriginMapping> {
+        let endpoint = self.get();
+        endpoint
+            .mappings
+            .iter()
+            .find(|item| item.origin == endpoint.origin && !item.check.is_empty())
+            .cloned()
+    }
+
     pub fn clear(&self) -> anyhow::Result<()> {
         if !self.path.as_os_str().is_empty() && self.path.exists() {
             fs::remove_file(&self.path)?;
@@ -140,10 +188,28 @@ impl Endpoint {
     /// 记录「这个回源域名用的是这个端点名」。同一个源站换名字时覆盖旧记录，
     /// 历史里只保留最后一次，避免映射表越攒越多条无效组合。
     fn upsert_mapping(&mut self, origin: &str) {
+        // 体检结论说的是这个回源地址本身，端点名换了它不用重做。
+        let previous = self
+            .mappings
+            .iter()
+            .find(|item| item.origin == origin)
+            .cloned();
         self.mappings.retain(|item| item.origin != origin);
-        self.mappings.push(OriginMapping {
-            origin: origin.to_string(),
-            domain: self.domain.clone(),
+        self.mappings.push(match previous {
+            Some(old) => OriginMapping {
+                origin: old.origin,
+                domain: self.domain.clone(),
+                check: old.check,
+                check_text: old.check_text,
+                checked_at: old.checked_at,
+            },
+            None => OriginMapping {
+                origin: origin.to_string(),
+                domain: self.domain.clone(),
+                check: String::new(),
+                check_text: String::new(),
+                checked_at: 0,
+            },
         });
         if self.mappings.len() > 20 {
             let excess = self.mappings.len() - 20;
@@ -305,6 +371,50 @@ mod tests {
             again.domain_for("hkcfxp.1100.loc.cc").as_deref(),
             Some("cfaxn2.1100.loc.cc")
         );
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn keeps_the_origin_health_check_across_renames_and_restarts() {
+        let file = path("check");
+        let _ = std::fs::remove_file(&file);
+        let store = EndpointStore::new(file.clone());
+        store
+            .set("uscfaxn.1100.loc.cc", "uscfxp.1100.loc.cc")
+            .unwrap();
+        // 没配过回源的域名不该凭空留下结论
+        assert!(
+            store
+                .record_check("never.used.example.com", "dead", "连不上")
+                .is_none()
+        );
+        assert!(
+            store
+                .record_check("uscfxp.1100.loc.cc", "dead", "解析记录指向运行本面板的机器")
+                .is_some()
+        );
+        let hit = store.last_check().expect("当前源站应该带得上次的体检结论");
+        assert_eq!(hit.check, "dead");
+        assert!(hit.checked_at > 0);
+        // 只改端点名，回源地址没变，结论接着用
+        store
+            .set("uscfaxn2.1100.loc.cc", "uscfxp.1100.loc.cc")
+            .unwrap();
+        assert_eq!(
+            store.last_check().map(|item| item.check),
+            Some("dead".into())
+        );
+        // 重启后仍在
+        let reopened = EndpointStore::new(file.clone());
+        assert_eq!(
+            reopened.last_check().map(|item| item.check_text).as_deref(),
+            Some("解析记录指向运行本面板的机器")
+        );
+        // 换到另一台服务器，旧结论不能再顶在新源站头上
+        reopened
+            .set("hkcfaxn.1100.loc.cc", "hkcfxp.1100.loc.cc")
+            .unwrap();
+        assert_eq!(reopened.last_check(), None);
         let _ = std::fs::remove_file(&file);
     }
 

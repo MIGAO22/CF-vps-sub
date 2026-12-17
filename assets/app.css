@@ -619,6 +619,10 @@
             border: 1px solid var(--hairline);
         }
         .field-help { color: var(--secondary-text); }
+        .field-help.warn { color: #b06f00; }
+        .field-help.bad { color: #c4342d; }
+        .status-box.warn { border-color: #d9a441; background: rgba(255, 196, 0, 0.12); }
+        .status-box.bad { border-color: #d9645c; background: rgba(220, 60, 50, 0.12); }
         .inline-label { margin-top: 14px !important; }
         .section-title {
             margin-bottom: 14px;

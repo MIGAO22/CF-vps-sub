@@ -1132,6 +1132,40 @@ async fn endpoint_store_drives_provider_sni() {
     let _ = std::fs::remove_file(&endpoint);
 }
 
+/// 体检接口会在服务器上真的发请求，未登录时连探测都不该被触发。
+#[tokio::test]
+async fn origin_check_needs_an_admin_session() {
+    let app = app(true);
+    let (session, csrf) = login(&app).await;
+    let (status, body) = post_form(
+        &app,
+        "/api/origin-check",
+        &session,
+        "wrong-csrf",
+        "domain=example.com&path=%2F&csrf_token=wrong-csrf".to_string(),
+    )
+    .await;
+    assert_ne!(status, StatusCode::OK, "缺少有效 csrf 却通过了: {body}");
+
+    let (status, body) = post_form(
+        &app,
+        "/api/origin-check",
+        &session,
+        &csrf,
+        format!("domain=%E4%B8%8D%E6%98%AF%E4%B8%BB%E6%9C%BA%E5%90%8D&path=%2F&csrf_token={csrf}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "非法域名应回结论而不是崩: {body}");
+    let value: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(value["checked"]["level"].as_str(), Some("dead"));
+    assert!(
+        value["checked"]["summary"]
+            .as_str()
+            .is_some_and(|text| text.contains("主机名")),
+        "要把校验失败的原因说清楚: {body}"
+    );
+}
+
 #[tokio::test]
 async fn endpoint_routes_are_guarded() {
     // Form 提取器跑在 require_admin 之前，所以每条路由都得带上自己全部的必填字段，
@@ -1144,6 +1178,10 @@ async fn endpoint_routes_are_guarded() {
         (
             "/api/endpoint-setup",
             "csrf_token=wrong&uuid=00000000-0000-0000-0000-000000000000",
+        ),
+        (
+            "/api/origin-check",
+            "domain=a.example.com&path=%2Fv2ray&csrf_token=wrong",
         ),
         ("/api/cert-issue", "csrf_token=wrong"),
         ("/api/cf-token", "token=cfut_dummy&label=&csrf_token=wrong"),

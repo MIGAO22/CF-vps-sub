@@ -285,6 +285,21 @@ pub async fn probe(fetcher: &Fetcher, token: &str) -> Result<Vec<String>, String
         .collect())
 }
 
+/// 列出区域内的解析记录，供回源体检回答「这个域名到底指到哪台机器」。
+/// 只回原始条目，筛选逻辑留在调用方，方便按不同目的复用。
+pub async fn records(fetcher: &Fetcher, token: &str, zone: &str) -> Result<Vec<JsonValue>, String> {
+    let id = zone_id(fetcher, token, zone).await?;
+    let listed = call(
+        fetcher,
+        reqwest::Method::GET,
+        &format!("/zones/{id}/dns_records?per_page=100"),
+        token,
+        None,
+    )
+    .await?;
+    Ok(listed["result"].as_array().cloned().unwrap_or_default())
+}
+
 async fn zone_id(fetcher: &Fetcher, token: &str, zone: &str) -> Result<String, String> {
     let encoded = urlencoding(zone);
     let found = call(

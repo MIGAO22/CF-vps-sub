@@ -10,6 +10,7 @@ pub mod error;
 pub mod fetch;
 pub mod market;
 pub mod options;
+pub mod origin;
 pub mod rulesets;
 pub mod sources;
 pub mod subscription;

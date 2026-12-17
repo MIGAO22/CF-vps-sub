@@ -44,6 +44,7 @@
                 <div class="form-group">
                     <label for="domain">域名</label>
                     <input type="text" id="domain" placeholder="请输入您的域名">
+                    <small id="domainHint" class="field-help"></small>
                 </div>
                 <div class="form-group">
                     <label for="uuid">UUID/Password</label>
@@ -121,7 +122,7 @@
                             <button type="button" class="client-btn" id="certIssueBtn" data-action="runCertIssue">申请证书</button>
                         </div>
                         <div class="status-box" id="endpointStatus">填好两个域名并保存一把 Cloudflare 令牌后，先点「配置回源」，再点「申请证书」。</div>
-                        <p class="settings-help">端点域名不是网站，不需要在 DNS 里解析：它只作为 TLS SNI 和回源 Host，让提供商的边缘知道该把流量转给谁。「配置回源」负责所有权验证 TXT 与端点域；「申请证书」会先检测有没有可用的公网证书，缺记录时自动补 DCV CNAME 再签发。已存在的记录一律跳过，不会覆盖你手写的解析。</p>
+                        <p class="settings-help">端点域名不是网站，不需要在 DNS 里解析：它只作为 TLS SNI 和回源 Host，让提供商的边缘知道该把流量转给谁。「配置回源」会先体检回源域名——比对订阅路径、随机对照路径和根路径三个响应，并查 Cloudflare 记录看它指向哪台机器，确认那台机器上没有你的服务时**默认不写入**规则（再点一次按钮可强行写入）；确认通过后才补所有权验证 TXT 与端点域。「申请证书」会先检测有没有可用的公网证书，缺记录时自动补 DCV CNAME 再签发。已存在的记录一律跳过，不会覆盖你手写的解析。</p>
                     </div>
                 </div>
 
