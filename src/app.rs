@@ -723,10 +723,10 @@ async fn save_cf_token(
         .cf
         .put(&form.label, &form.token)
         .map_err(|error| AppError::bad_request(error.to_string()))?;
+    // 探不到区域时不报错：令牌照样保存，页面按"可见区域：无"提示权限问题
     let zones = cloudflare::probe(&state.fetcher, &entry.token)
         .await
-        .map_err(|error| error.replace("Cloudflare", "令牌"))
-        .ok();
+        .unwrap_or_default();
     Ok(web::json_response(json!({
         "ok": true,
         "uuid": entry.uuid,
@@ -755,10 +755,7 @@ async fn remove_cf_token(
             csrf_token: form.csrf_token,
         },
     )?;
-    let removed = state
-        .cf
-        .remove(&form.uuid)
-        .map_err(|error| AppError::internal(error.to_string()))?;
+    let removed = state.cf.remove(&form.uuid).map_err(AppError::internal)?;
     Ok(web::json_response(
         json!({ "ok": true, "removed": removed }),
     ))
