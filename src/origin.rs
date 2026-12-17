@@ -381,10 +381,13 @@ pub async fn check(fetcher: &Fetcher, origin: &str, path: &str, cf_token: Option
     };
     let path = safe_path(path);
     let base = format!("https://{origin}");
+    let target_url = format!("{base}{path}");
+    let control_url = format!("{base}{}", control_path());
+    let root_url = format!("{base}/");
     let results = tokio::join!(
-        fetcher.get(&format!("{base}{path}")),
-        fetcher.get(&format!("{base}{}", control_path())),
-        fetcher.get(&format!("{base}/")),
+        fetcher.get(&target_url),
+        fetcher.get(&control_url),
+        fetcher.get(&root_url),
     );
     let observation = |result: Result<FetchResponse, FetchError>| match result {
         Ok(response) => Observation::of(&response),
