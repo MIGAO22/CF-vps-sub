@@ -1134,18 +1134,26 @@ async fn endpoint_store_drives_provider_sni() {
 
 #[tokio::test]
 async fn endpoint_routes_are_guarded() {
-    for uri in [
-        "/api/endpoint",
-        "/api/endpoint-setup",
-        "/api/cert-issue",
-        "/api/cf-token",
-        "/api/cf-token-remove",
+    // Form 提取器跑在 require_admin 之前，所以每条路由都得带上自己全部的必填字段，
+    // 否则拿到的是 422（表单不合法）而不是 404（未登录）。
+    for (uri, body) in [
+        (
+            "/api/endpoint",
+            "domain=a.example.com&origin=b.example.com&csrf_token=wrong",
+        ),
+        (
+            "/api/endpoint-setup",
+            "csrf_token=wrong&uuid=00000000-0000-0000-0000-000000000000",
+        ),
+        ("/api/cert-issue", "csrf_token=wrong"),
+        ("/api/cf-token", "token=cfut_dummy&label=&csrf_token=wrong"),
+        ("/api/cf-token-remove", "uuid=nope&csrf_token=wrong"),
     ] {
         let mut request = Request::builder()
             .method("POST")
             .uri(uri)
             .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-            .body(Body::from("csrf_token=wrong&domain=a.example.com"))
+            .body(Body::from(body))
             .unwrap();
         request.extensions_mut().insert(ConnectInfo(
             "127.0.0.1:12345".parse::<SocketAddr>().unwrap(),
