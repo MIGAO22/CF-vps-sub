@@ -179,9 +179,22 @@ pub fn judge(
         target.status,
         101 | 400 | 401 | 403 | 405 | 411 | 413 | 415 | 421 | 426
     );
-    if (200..=299).contains(&target.status) || (rejecting && !target.web_page) {
+    let answering = (200..=299).contains(&target.status) || (rejecting && !target.web_page);
+    if answering {
+        // 代理入站不会端出网页。回 2xx 还带 HTML 正文，说明这个路径上是个网站，
+        // 而不是接管的 vless/trojan —— 路径写错或域名认错时就是这个样子。
+        if target.web_page && target.body_len > 0 {
+            return (
+                Level::Unknown,
+                format!(
+                    "回源 {origin} 在 {path} 上回的是一个网页（HTTP {}，{} 字节 HTML 正文）。\
+                     代理入站通常不回 HTML，检查路径有没有写错，或者这个域名是不是另一个站点。",
+                    target.status, target.body_len
+                ),
+            );
+        }
         let mut text = format!(
-            "回源 {origin} 在 {path} 上有应答（HTTP {}），像是代理程序本身在拒绝探测。",
+            "回源 {origin} 在 {path} 上有应答（HTTP {}）。",
             target.status
         );
         if extra.points_to_panel() {
@@ -539,6 +552,15 @@ mod tests {
             &extra(Some("203.0.113.1"), &[]),
         );
         assert_ne!(level, Level::Live);
+    }
+
+    #[test]
+    fn a_web_page_on_the_node_path_is_not_praised_as_live() {
+        // CI 实测：探 example.com 的根路径拿到 200 + 577 字节 HTML，
+        // 这是网站而不是代理入站，不能报成「有应答」让用户以为配对了。
+        let (level, text) = judge(&web(200), &web(404), &web(200), &extra(None, &[]));
+        assert_eq!(level, Level::Unknown, "{text}");
+        assert!(text.contains("网页"), "要指出这是网站: {text}");
     }
 
     #[test]

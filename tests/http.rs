@@ -1137,15 +1137,16 @@ async fn endpoint_store_drives_provider_sni() {
 async fn origin_check_needs_an_admin_session() {
     let app = app(true);
     let (session, csrf) = login(&app).await;
+    // cookie 里放真 csrf、表单里放假 csrf，才对得上 require_csrf 的比对方式
     let (status, body) = post_form(
         &app,
         "/api/origin-check",
         &session,
-        "wrong-csrf",
-        "domain=example.com&path=%2F&csrf_token=wrong-csrf".to_string(),
+        &csrf,
+        "domain=example.com&path=%2F&csrf_token=bogus".to_string(),
     )
     .await;
-    assert_ne!(status, StatusCode::OK, "缺少有效 csrf 却通过了: {body}");
+    assert_ne!(status, StatusCode::OK, "表单 csrf 不匹配却通过了: {body}");
 
     let (status, body) = post_form(
         &app,
