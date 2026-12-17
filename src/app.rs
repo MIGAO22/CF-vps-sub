@@ -608,7 +608,11 @@ async fn market_list(State(state): State<AppState>, headers: HeaderMap) -> AppRe
                     .collect::<Vec<_>>(),
                 "selected": saved.iter().any(|item| item.uuid == listing.uuid),
                 // 服务器到该边缘的 ICMP 平均 RTT；null 表示还在测
-                "latency_ms": host.as_str().and_then(|host| state.ping.peek(host)),
+                "latency_ms": if host.is_empty() {
+                    None
+                } else {
+                    state.ping.peek(&host)
+                },
             })
         })
         .collect();
