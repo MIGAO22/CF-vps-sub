@@ -16,21 +16,21 @@ pub struct Finding {
 }
 
 impl Finding {
-    fn bad(text: impl Into<String>) -> Self {
+    pub(crate) fn bad(text: impl Into<String>) -> Self {
         Self {
             severity: "bad".into(),
             text: text.into(),
         }
     }
 
-    fn warn(text: impl Into<String>) -> Self {
+    pub(crate) fn warn(text: impl Into<String>) -> Self {
         Self {
             severity: "warn".into(),
             text: text.into(),
         }
     }
 
-    fn info(text: impl Into<String>) -> Self {
+    pub(crate) fn info(text: impl Into<String>) -> Self {
         Self {
             severity: "info".into(),
             text: text.into(),
@@ -126,7 +126,7 @@ fn transport_findings(query: &JsonValue, out: &mut Vec<Finding>) {
 fn credential_findings(query: &JsonValue, user: &str, out: &mut Vec<Finding>) {
     let looks_uuid = user.len() == 36
         && user.chars().filter(|ch| *ch == '-').count() == 4
-        && user.chars().all(|ch| ch.is_ascii_hexdigit() || *ch == '-');
+        && user.chars().all(|ch| ch.is_ascii_hexdigit() || ch == '-');
     if !looks_uuid {
         out.push(Finding::info(format!(
             "链接里的用户标识「{}」不是标准 UUID 形状。若你用的是 VMess/Trojan 密码可以忽略；\
