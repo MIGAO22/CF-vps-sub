@@ -1578,6 +1578,9 @@
             const baseUrl = currentUrl.origin;
             const basePath = (document.querySelector('meta[name="base-path"]').content || '').replace(/\/$/, '');
             let subscriptionUrl = `${baseUrl}${basePath}/${encodeURIComponent(uuid)}/sub?domain=${encodeURIComponent(domain)}&epd=${switches.switchDomain ? 'yes' : 'no'}&ipSources=${encodeURIComponent(ipSourcesParam)}&domainSources=${encodeURIComponent(domainSourcesParam)}`;
+            // 服务端开着强制附带时，只有链接里显式说了不要才拦得住
+            if (!selectedSources.includes('axisnow')) subscriptionUrl += '&axisnow=no';
+            if (!selectedSources.includes('market')) subscriptionUrl += '&market=no';
 
             // 添加协议选择
             if (switches.switchVL) subscriptionUrl += '&ev=yes';

@@ -294,9 +294,14 @@ impl Options {
 
         // 已发出的链接里写死了 ipSources，服务端改默认值对它们无效；
         // 这个开关让调度域节点无视链接参数强制附带，用户不必重新订阅。
+        // 但新版页面会显式写下意图：`ipSources=none` 表示整组关掉，`axisnow=no` /
+        // `market=no` 表示单独关掉某一项。老链接两者都没有，照旧强制附带。
+        let no_ip_group = get("ipSources").is_some_and(|value| value == "none");
         let mut ip_sources = ip_sources;
         if config.axisnow_force
             && !use_legacy_sources
+            && !no_ip_group
+            && on_unless_no("axisnow")
             && !config.axisnow_hosts.is_empty()
             && !ip_sources.contains(&IpSource::Axisnow)
         {
@@ -304,6 +309,8 @@ impl Options {
         }
         if config.axisnow_force
             && !use_legacy_sources
+            && !no_ip_group
+            && on_unless_no("market")
             && !market_hosts.is_empty()
             && !ip_sources.contains(&IpSource::Market)
         {
@@ -667,6 +674,40 @@ mod tests {
         assert!(legacy.use_legacy_sources);
         assert!(legacy.ip_sources.is_empty());
         assert!(legacy.axis_dns.is_none());
+    }
+
+    #[test]
+    fn explicit_opt_out_beats_force_append() {
+        let mut cfg = config();
+        cfg.axisnow_hosts = vec!["cf3w.alidns-3.com".into()];
+        cfg.axisnow_nameserver = "223.5.5.5".into();
+        cfg.axisnow_force = true;
+        let market = vec!["deepedge-free.alidns-3.com".to_string()];
+        let parse = |query: &str| {
+            Options::parse_with_market(query, "host".into(), "id".into(), &cfg, &market).unwrap()
+        };
+
+        // 老链接两者都不带，强制附带照旧生效
+        let legacy = parse("domain=example.com&ipSources=vvhan");
+        assert!(legacy.ip_sources.contains(&IpSource::Axisnow));
+        assert!(legacy.ip_sources.contains(&IpSource::Market));
+
+        // 页面整组关掉：既没有优选 IP，也不该被 force 塞回来
+        let off = parse("domain=example.com&ipSources=none");
+        assert!(
+            off.ip_sources.is_empty(),
+            "ipSources=none 仍被附带: {:?}",
+            off.ip_sources
+        );
+        assert!(off.axis_dns.is_none());
+
+        // 只关其中一项
+        let no_market = parse("domain=example.com&ipSources=vvhan&market=no");
+        assert!(no_market.ip_sources.contains(&IpSource::Axisnow));
+        assert!(!no_market.ip_sources.contains(&IpSource::Market));
+        let no_axisnow = parse("domain=example.com&ipSources=vvhan&axisnow=no");
+        assert!(!no_axisnow.ip_sources.contains(&IpSource::Axisnow));
+        assert!(no_axisnow.ip_sources.contains(&IpSource::Market));
     }
 
     #[test]

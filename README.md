@@ -209,6 +209,11 @@ dns:
 
 只写这三个键——`proxy-server-nameserver` 系列是 mihomo 专用于解析节点地址的通道，不碰系统解析；不会写 `enhanced-mode`、`fake-ip`、`nameserver`，以免接管客户端已有的 DNS 设置。用 `axisdns=off` 可在单条订阅链接上关掉这段，节点照常输出。
 
+强制附带只兜底**老链接**。新页面生成的链接会把用户意图写进去，此时以链接为准：
+
+- `ipSources=none` —— 整组关掉，`axisnow` 和 `market` 都不再附带（留空不等于关闭，留空会被当成"没传参数"回落到服务端默认来源）。
+- `axisnow=no` / `market=no` —— 单独关掉自有调度域或提供商线路。
+
 `target=providers` 是给 `proxy-providers` 解析的裸节点列表，多一个顶层键会让整份配置失效，因此不追加 dns 段。Loon 和 sing-box 没有等价的「仅节点解析」开关，同样不追加。
 
 ### 让已发出的链接也用上调度域

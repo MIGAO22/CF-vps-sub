@@ -1004,15 +1004,11 @@ async fn cert_issue(
         .axisnow
         .token()
         .ok_or_else(|| AppError::bad_request("先在设置页保存 AxisNow API 密钥"))?;
-    let cf = state
-        .cf
-        .token(form.uuid.as_deref())
-        .ok_or_else(|| AppError::bad_request("先保存一把 Cloudflare 令牌"))?;
     let Endpoint { domain, .. } = state.endpoint.get();
     if domain.is_empty() {
         return Err(AppError::bad_request("先填写端点域名"));
     }
-    let mut steps = Vec::new();
+    // 已有可用证书时不需要动 DNS，所以这一步必须在索要 Cloudflare 令牌之前
     let found = detect_certificate(&state.fetcher, &axis, &domain).await;
     if found["state"].as_str() == Some("valid") {
         return Ok(web::json_response(json!({
@@ -1022,6 +1018,11 @@ async fn cert_issue(
             "steps": [{ "step": "已有可用证书", "state": "无需申请" }],
         })));
     }
+    let cf = state
+        .cf
+        .token(form.uuid.as_deref())
+        .ok_or_else(|| AppError::bad_request("先保存一把 Cloudflare 令牌"))?;
+    let mut steps = Vec::new();
     let scope = found["scope"]
         .as_str()
         .map(ToString::to_string)
