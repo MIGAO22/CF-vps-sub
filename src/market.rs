@@ -3,6 +3,7 @@ use crate::error::{AppError, AppResult};
 use crate::fetch::{Fetcher, header_map};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as JsonValue, json};
+use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -185,6 +186,92 @@ fn persist_market(path: &Path, file: &MarketFile) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// 服务器到各提供商边缘的 ICMP ping 缓存。
+///
+/// AxisNow 的公开拨测接口（`probe-status`）目前所有条目 `avg_connect_latency` 都是 0，
+/// 拿不到大陆探测值，只能自己测。注意这是**服务器视角**的链路，不等于用户本地到边缘
+/// 的延迟，界面上必须写清楚，否则会被当成客户端实测值误读。
+#[derive(Debug, Default)]
+pub struct PingCache {
+    inner: Mutex<HashMap<String, PingEntry>>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PingEntry {
+    at: Instant,
+    ms: Option<u32>,
+}
+
+const PING_TTL: Duration = Duration::from_secs(600);
+
+impl PingCache {
+    /// 命中且没过期才返回值，避免把几小时前的数字当现状展示。
+    pub fn peek(&self, host: &str) -> Option<u32> {
+        let guard = self.inner.lock().unwrap_or_else(|error| error.into_inner());
+        guard
+            .get(host)
+            .filter(|entry| entry.at.elapsed() < PING_TTL)
+            .and_then(|entry| entry.ms)
+    }
+
+    pub fn stale(&self, host: &str) -> bool {
+        let guard = self.inner.lock().unwrap_or_else(|error| error.into_inner());
+        match guard.get(host) {
+            Some(entry) => entry.at.elapsed() >= PING_TTL,
+            None => true,
+        }
+    }
+
+    pub fn store(&self, host: &str, ms: Option<u32>) {
+        self.inner
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(
+                host.to_string(),
+                PingEntry {
+                    at: Instant::now(),
+                    ms,
+                },
+            );
+    }
+}
+
+/// 只允许纯主机名，且不能以 `-` 开头：ping 是外部命令，参数里不能混进选项。
+pub fn safe_host(host: &str) -> bool {
+    !host.is_empty()
+        && host.len() <= 253
+        && !host.starts_with('-')
+        && host
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-'))
+}
+
+/// 解析 `rtt min/avg/max/mdev = 12.3/45.6/78.9/1.0 ms`，取 avg 向上取整。
+pub fn parse_ping_avg(text: &str) -> Option<u32> {
+    let line = text.lines().find(|line| line.contains("/avg/max/mdev"))?;
+    let stats = line.split('=').nth(1)?.trim();
+    let avg = stats.split('/').nth(1)?;
+    avg.trim()
+        .parse::<f64>()
+        .ok()
+        .map(|value| value.round() as u32)
+}
+
+pub async fn ping_rtt(host: &str) -> Option<u32> {
+    if !safe_host(host) {
+        return None;
+    }
+    let output = tokio::process::Command::new("ping")
+        .args(["-c", "3", "-W", "2", host])
+        .output()
+        .await
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    parse_ping_avg(&String::from_utf8_lossy(&output.stdout))
+}
+
 /// 市场列表是公开接口，但浏览器直连 api.axisnow.io 会被 CORS 挡住，
 /// 而且每次都打外部也不好，所以由 VPS 代理并缓存十分钟。
 #[derive(Debug, Default)]
@@ -268,5 +355,57 @@ pub fn quota_label(listing: &Listing) -> String {
         Some(mb) if mb >= 1024 * 1024 => format!("{} TB/月", mb as f64 / 1024.0 / 1024.0),
         Some(mb) if mb >= 1024 => format!("{} GB/月", mb / 1024),
         Some(mb) => format!("{} MB/月", mb),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_the_avg_column_only() {
+        let text = "PING 57ee4c21.alidns-2.com (43.248.172.135) 56(84) bytes of data.\n\
+64 bytes from 43.248.172.135: icmp_seq=1 ttl=52 time=196 ms\n\
+\n--- 57ee4c21.alidns-2.com ping statistics ---\n\
+3 packets transmitted, 3 received, 0% packet loss, time 2003ms\n\
+rtt min/avg/max/mdev = 196.737/201.287/205.837/4.550 ms\n";
+        assert_eq!(parse_ping_avg(text), Some(201));
+        // 小数点前是 min，不能取错列
+        assert_ne!(parse_ping_avg(text), Some(197));
+        assert_eq!(parse_ping_avg("no statistics here"), None);
+        assert_eq!(parse_ping_avg("rtt min/avg/max/mdev = x/y/z/w ms"), None);
+    }
+
+    #[test]
+    fn rejects_hosts_that_could_become_command_options() {
+        assert!(safe_host("57ee4c21.alidns-2.com"));
+        assert!(safe_host("43.248.172.135"));
+        assert!(!safe_host("-c"));
+        assert!(!safe_host("--help"));
+        assert!(!safe_host("bad host"));
+        assert!(!safe_host("bad;host"));
+        assert!(!safe_host(""));
+    }
+
+    #[test]
+    fn cache_reports_missing_and_failed_probes() {
+        let cache = PingCache::default();
+        assert!(cache.stale("a.example.com"));
+        assert_eq!(cache.peek("a.example.com"), None);
+        cache.store("a.example.com", Some(42));
+        assert!(!cache.stale("a.example.com"));
+        assert_eq!(cache.peek("a.example.com"), Some(42));
+        // 测不到也要落一条，否则每次刷新市场列表都会重打一次
+        cache.store("dead.example.com", None);
+        assert!(!cache.stale("dead.example.com"));
+        assert_eq!(cache.peek("dead.example.com"), None);
+    }
+
+    #[tokio::test]
+    async fn unsafe_hosts_never_reach_the_ping_binary() {
+        // 不合法主机名直接 None，不会 spawn 外部命令
+        assert_eq!(ping_rtt("-c").await, None);
+        assert_eq!(ping_rtt("").await, None);
+        assert_eq!(ping_rtt("bad host;id").await, None);
     }
 }

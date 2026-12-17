@@ -159,7 +159,7 @@ Compose 默认将宿主机的 `6699` 映射到容器内的 `3000`，并且只绑
 | POST | `/api/cert-issue` | 检测已有证书，缺记录则补 DCV CNAME 并申请签发 |
 | POST | `/api/cf-token` | 保存 Cloudflare API 令牌（同值去重，只回显末 4 位） |
 | POST | `/api/cf-token-remove` | 删除一把 Cloudflare API 令牌 |
-| GET | `/api/market` | 边缘市场列表（含免费流量额度），需密码登录 |
+| GET | `/api/market` | 边缘市场列表（含免费流量额度与 `latency_ms`），需密码登录 |
 | POST | `/api/market-subscribe` | 用邀请码订阅某个提供商并记录其调度域，需密码登录和 CSRF |
 | POST | `/api/market-remove` | 取消选择某个提供商，需密码登录和 CSRF |
 | POST | `/test-optimize-api?url=` | 抓取并解析自定义列表，需密码登录和 CSRF |
@@ -238,7 +238,9 @@ CF_SUB_AXISNOW_FORCE=true
 
 ### 边缘市场提供商
 
-主页「优选 IP 来源」下方新增 **AxisNow 边缘市场** 区块，列出平台上全部公开提供商，按钮上直接标注**免费流量额度**（如 `DeepEdge · 30 GB/月`、`cloudbays · 不限流量`），悬停可看说明、订阅人数和调度域。点一下即订阅（用设置页保存的 API 令牌调 `tenant_subscriptions`），再点一下取消选择；结果存在 `/var/lib/cf-vps-sub/market.json`。
+主页「优选 IP 来源」下方新增 **AxisNow 边缘市场** 区块，列出平台上全部公开提供商，按钮上依次标注**免费流量额度**和**延迟**（如 `cloudbays · 不限流量 · 201ms`），悬停可看说明、订阅人数和调度域。点一下即订阅（用设置页保存的 API 令牌调 `tenant_subscriptions`），再点一下取消选择；结果存在 `/var/lib/cf-vps-sub/market.json`。
+
+延迟是**服务器到该提供商边缘的 ICMP ping 平均 RTT**，每 10 分钟重测一次，`/api/market` 里叫 `latency_ms`。三点限制要清楚：它不是用户本地到边缘的延迟；不含边缘回源到你服务器那一段；AxisNow 自己的大陆拨测接口（`public/market-listings/{uuid}/domains/{domain}/probe-status`）目前所有条目 `avg_connect_latency` 都返回 0，所以只能服务端测。测不到的显示 `测速中`，页面会在 5 秒后自动补一次轮询。ping 走系统 `ping -c 3 -W 2`，主机名先经 `safe_host` 白名单校验（只允许字母数字点横杠、不得以 `-` 开头），不合法就不 spawn 命令。
 
 被选中的提供商会作为节点输出，并**单独汇总成一个 `AxisNow提供商` select 分组**，只含这些线路；顶层 `PROXY` 引用该分组而不是逐个列节点，所以在客户端里可以整组切换。节点名以 `AxisNow-` 开头，与自己的调度域（`三网优选`）互不混淆。
 

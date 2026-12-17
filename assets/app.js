@@ -350,6 +350,15 @@
                 const data = await response.json();
                 if (!data.ok) throw new Error(data.error || '读取失败');
                 const items = data.items || [];
+                // 首次进入时后台还在 ping，补一次轮询把数字填上；只补一次，避免循环打接口
+                if (items.some(function (item) { return !item.latency_ms; })) {
+                    if (!marketPingRetried) {
+                        marketPingRetried = true;
+                        setTimeout(function () { loadMarket(); }, 5000);
+                    }
+                } else {
+                    marketPingRetried = false;
+                }
                 box.innerHTML = '';
                 items.forEach(function (item) {
                     const button = document.createElement('button');
@@ -357,9 +366,11 @@
                     button.className = 'tls-mode-btn' + (item.selected ? ' active' : '');
                     button.setAttribute('data-action', 'toggleMarketProvider');
                     button.setAttribute('data-args', JSON.stringify([item.uuid, !item.selected, item.invite_code || '']));
-                    button.textContent = item.name + ' · ' + item.quota;
+                    const ping = item.latency_ms ? (item.latency_ms + 'ms') : '测速中';
+                    button.textContent = item.name + ' · ' + item.quota + ' · ' + ping;
                     button.title = (item.title || '') + '\n' + String(item.description || '').slice(0, 200)
-                        + '\n订阅人数 ' + item.subscribed_count + '\n调度域 ' + (item.domains || []).join('，');
+                        + '\n订阅人数 ' + item.subscribed_count + '\n调度域 ' + (item.domains || []).join('，')
+                        + '\n延迟为服务器到该边缘的 ICMP 平均 RTT，不代表你本地到边缘的延迟';
                     box.appendChild(button);
                 });
                 if (status) {
@@ -374,6 +385,7 @@
         }
 
         let cfPicked = '';
+        let marketPingRetried = false;
 
         function endpointNote(text) {
             const box = document.getElementById('endpointStatus');

@@ -38,6 +38,7 @@ pub struct AppState {
     pub axisnow: axisnow::TokenStore,
     pub market: market::MarketStore,
     pub market_cache: Arc<market::MarketCache>,
+    pub ping: Arc<market::PingCache>,
     pub cf: cloudflare::CfStore,
     pub endpoint: endpoint::EndpointStore,
 }
@@ -65,6 +66,7 @@ impl AppState {
             cf,
             endpoint,
             market_cache: Arc::new(market::MarketCache::default()),
+            ping: Arc::new(market::PingCache::default()),
         })
     }
 
@@ -585,6 +587,11 @@ async fn market_list(State(state): State<AppState>, headers: HeaderMap) -> AppRe
     let items: Vec<serde_json::Value> = listings
         .iter()
         .map(|listing| {
+            let host = listing
+                .cname_domains
+                .first()
+                .map(|entry| entry.domain.clone())
+                .unwrap_or_default();
             json!({
                 "uuid": listing.uuid,
                 "name": listing.tenant_name,
@@ -600,9 +607,29 @@ async fn market_list(State(state): State<AppState>, headers: HeaderMap) -> AppRe
                     .map(|entry| entry.domain.clone())
                     .collect::<Vec<_>>(),
                 "selected": saved.iter().any(|item| item.uuid == listing.uuid),
+                // 服务器到该边缘的 ICMP 平均 RTT；null 表示还在测
+                "latency_ms": host.as_str().and_then(|host| state.ping.peek(host)),
             })
         })
         .collect();
+    // 后台补测，不阻塞这次响应：ping 最坏要等几秒，页面先拿到旧值再自己刷新一次
+    for listing in &listings {
+        let Some(host) = listing
+            .cname_domains
+            .first()
+            .map(|entry| entry.domain.clone())
+        else {
+            continue;
+        };
+        if host.is_empty() || !state.ping.stale(&host) {
+            continue;
+        }
+        let cache = state.ping.clone();
+        tokio::spawn(async move {
+            let ms = market::ping_rtt(&host).await;
+            cache.store(&host, ms);
+        });
+    }
     Ok(web::json_response(json!({
         "ok": true,
         "items": items,
