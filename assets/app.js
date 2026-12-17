@@ -151,6 +151,8 @@
             try { options = JSON.parse(meta.content); } catch (error) { return; }
             container.innerHTML = '';
             options.forEach(function (option) {
+                // 提供商线路由下面的「启用 AxisNow 边缘市场」开关控制，不在这里重复出现
+                if (option.key === 'market') return;
                 const button = document.createElement('button');
                 button.type = 'button';
                 button.className = 'tls-mode-btn';
@@ -884,16 +886,6 @@
                 btn.classList.add('active');
                 if (checkbox) checkbox.checked = true;
             }
-            // 「AxisNow 提供商」这个来源和上面的组开关是同一件事，双向同步
-            if (source === 'market') {
-                const on = btn.classList.contains('active');
-                switches.switchMarket = on;
-                const switchEl = document.getElementById('switchMarket');
-                if (switchEl) switchEl.classList.toggle('active', on);
-                const marketGroup = document.getElementById('marketGroup');
-                if (marketGroup) marketGroup.classList.toggle('group-disabled', !on);
-                try { localStorage.setItem('cfSubMarket', on ? '1' : '0'); } catch (error) {}
-            }
         }
 
         function setSourceActive(key, on) {
@@ -941,7 +933,6 @@
         function applyMarketGroupSwitch() {
             const group = document.getElementById('marketGroup');
             if (group) group.classList.toggle('group-disabled', !switches.switchMarket);
-            setSourceActive('market', switches.switchMarket);
         }
 
         function getSelectedIPSources() {
@@ -1580,7 +1571,8 @@
             let subscriptionUrl = `${baseUrl}${basePath}/${encodeURIComponent(uuid)}/sub?domain=${encodeURIComponent(domain)}&epd=${switches.switchDomain ? 'yes' : 'no'}&ipSources=${encodeURIComponent(ipSourcesParam)}&domainSources=${encodeURIComponent(domainSourcesParam)}`;
             // 服务端开着强制附带时，只有链接里显式说了不要才拦得住
             if (!selectedSources.includes('axisnow')) subscriptionUrl += '&axisnow=no';
-            if (!selectedSources.includes('market')) subscriptionUrl += '&market=no';
+            // 提供商线路由边缘市场开关独立控制
+            subscriptionUrl += switches.switchMarket ? '&market=yes' : '&market=no';
 
             // 添加协议选择
             if (switches.switchVL) subscriptionUrl += '&ev=yes';

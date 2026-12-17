@@ -294,8 +294,10 @@ impl Options {
 
         // 已发出的链接里写死了 ipSources，服务端改默认值对它们无效；
         // 这个开关让调度域节点无视链接参数强制附带，用户不必重新订阅。
-        // 但新版页面会显式写下意图：`ipSources=none` 表示整组关掉，`axisnow=no` /
-        // `market=no` 表示单独关掉某一项。老链接两者都没有，照旧强制附带。
+        // 但新版页面会显式写下意图：`ipSources=none` 关掉整个 IP 组（含自有调度域），
+        // `axisnow=no` 单独关掉自有调度域；提供商不再混在 ipSources 里，改由
+        // `market=yes|no` 独立决定，对应页面上那个「启用 AxisNow 边缘市场」开关。
+        // 老链接三者都没有，照旧强制附带。
         let no_ip_group = get("ipSources").is_some_and(|value| value == "none");
         let mut ip_sources = ip_sources;
         if config.axisnow_force
@@ -307,10 +309,13 @@ impl Options {
         {
             ip_sources.push(IpSource::Axisnow);
         }
-        if config.axisnow_force
+        let want_market = match get("market") {
+            Some("no") => false,
+            Some("yes") => true,
+            _ => config.axisnow_force,
+        };
+        if want_market
             && !use_legacy_sources
-            && !no_ip_group
-            && on_unless_no("market")
             && !market_hosts.is_empty()
             && !ip_sources.contains(&IpSource::Market)
         {
@@ -692,14 +697,20 @@ mod tests {
         assert!(legacy.ip_sources.contains(&IpSource::Axisnow));
         assert!(legacy.ip_sources.contains(&IpSource::Market));
 
-        // 页面整组关掉：既没有优选 IP，也不该被 force 塞回来
+        // IP 组关掉：优选 IP 和自有调度域都没了；提供商是独立开关，
+        // 链接里没表态时仍跟强制附带走
         let off = parse("domain=example.com&ipSources=none");
+        assert!(!off.ip_sources.contains(&IpSource::Axisnow));
+        assert!(off.ip_sources.contains(&IpSource::Market));
+
+        // 两个开关都关掉，才真的一个 AxisNow 节点都不下发
+        let both_off = parse("domain=example.com&ipSources=none&market=no");
         assert!(
-            off.ip_sources.is_empty(),
-            "ipSources=none 仍被附带: {:?}",
-            off.ip_sources
+            both_off.ip_sources.is_empty(),
+            "两组都关了还剩: {:?}",
+            both_off.ip_sources
         );
-        assert!(off.axis_dns.is_none());
+        assert!(both_off.axis_dns.is_none());
 
         // 只关其中一项
         let no_market = parse("domain=example.com&ipSources=vvhan&market=no");
@@ -708,6 +719,12 @@ mod tests {
         let no_axisnow = parse("domain=example.com&ipSources=vvhan&axisnow=no");
         assert!(!no_axisnow.ip_sources.contains(&IpSource::Axisnow));
         assert!(no_axisnow.ip_sources.contains(&IpSource::Market));
+
+        // 提供商开关不依赖强制附带：force 关掉后 market=yes 照样下发
+        cfg.axisnow_force = false;
+        let only_market = parse("domain=example.com&ipSources=vvhan&market=yes");
+        assert!(!only_market.ip_sources.contains(&IpSource::Axisnow));
+        assert!(only_market.ip_sources.contains(&IpSource::Market));
     }
 
     #[test]

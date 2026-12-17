@@ -37,7 +37,7 @@
 | `joname1` | Joname | [ipv4.txt](https://raw.githubusercontent.com/joname1/BestCFip/refs/heads/main/ipv4.txt) |
 | `jiechaocc` | JieChao | [ipapi.txt](https://raw.githubusercontent.com/JieChaoCC/cf-ip-auto/refs/heads/main/data/ipapi.txt) |
 | `ahang39` | Ahang | [all.txt](https://raw.githubusercontent.com/ahang39/router/refs/heads/main/all.txt) |
-| `market` | AxisNow 提供商 | 边缘市场里选中的提供商调度域，见「边缘市场提供商」，存于 `market.json` |
+| `market` | AxisNow 提供商 | 边缘市场里选中的提供商调度域，见「边缘市场提供商」，存于 `market.json`；页面上由「启用 AxisNow 边缘市场」开关控制，不在 IP 来源按钮里 |
 | `axisnow` | AxisNow 三网调度域 | 见下方「AxisNow 三网调度域」，取自 `CF_SUB_AXISNOW_HOSTS`，不抓取远程列表 |
 
 默认只启用 `vvhan,hostmonit,bestproxy`。`dynamic` 依赖 Uouin 开放接口密钥，未配置 `CF_SUB_DYNAMIC_TOKEN`/`CF_SUB_DYNAMIC_SECRET` 时必定失败，因此不再默认勾选。多源抓取最多并发 8 个，结果按来源目录顺序输出。
@@ -211,8 +211,9 @@ dns:
 
 强制附带只兜底**老链接**。新页面生成的链接会把用户意图写进去，此时以链接为准：
 
-- `ipSources=none` —— 整组关掉，`axisnow` 和 `market` 都不再附带（留空不等于关闭，留空会被当成"没传参数"回落到服务端默认来源）。
-- `axisnow=no` / `market=no` —— 单独关掉自有调度域或提供商线路。
+- `ipSources=none` —— 关掉整个 IP 来源组（优选 IP 和自有调度域都不再附带；留空不等于关闭，留空会被当成"没传参数"回落到服务端默认来源）。
+- `axisnow=no` —— 单独关掉自有调度域。
+- `market=yes` / `market=no` —— 提供商线路的独立开关，对应页面上的「启用 AxisNow 边缘市场」。它**不受 `ipSources` 和强制附带约束**：`market=yes` 即使 `CF_SUB_AXISNOW_FORCE=false` 也会下发，`market=no` 即使开着强制附带也不会下发。
 
 `target=providers` 是给 `proxy-providers` 解析的裸节点列表，多一个顶层键会让整份配置失效，因此不追加 dns 段。Loon 和 sing-box 没有等价的「仅节点解析」开关，同样不追加。
 
@@ -251,7 +252,7 @@ CF_SUB_AXISNOW_FORCE=true
 
 ### 页面上的两步操作（v0.13.0 起）
 
-主页两组各有一个总开关：**启用优选 IP 来源**关掉后订阅里不含任何优选 IP 节点（链接会写 `ipSources=none`，而不是留空——留空会被服务端当成"没传参数"回落到默认来源），关组前的多选组合会存进浏览器，重新打开即恢复；**启用 AxisNow 边缘市场**与 IP 来源里的「AxisNow 提供商」按钮双向同步。
+主页两组各有一个总开关：**启用优选 IP 来源**关掉后订阅里不含任何优选 IP 节点（链接会写 `ipSources=none`，而不是留空——留空会被服务端当成"没传参数"回落到默认来源），关组前的多选组合会存进浏览器，重新打开即恢复；**启用 AxisNow 边缘市场**是提供商线路的独立开关，逻辑与前者对称，提供商按钮不再出现在「优选 IP 来源」里，避免同一个东西有两处入口。
 
 边缘市场区块下面还有端点域名的自助配置：填「端点域名 + 回源域名」、保存一把或多把 Cloudflare API 令牌（只存末 4 位，可点选切换、可删除），然后：
 
