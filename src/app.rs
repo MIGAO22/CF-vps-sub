@@ -732,7 +732,7 @@ async fn save_cf_token(
         "uuid": entry.uuid,
         "label": entry.label,
         "tail": cloudflare::tail_of(&entry.token),
-        "zones": zones.unwrap_or_default(),
+        "zones": zones,
     })))
 }
 

@@ -211,9 +211,7 @@ pub fn cert_covers(subjects: &[String], domain: &str) -> bool {
             match domain.strip_suffix(wildcard) {
                 // `cfaxn.1100.loc.cc` 命中 `*.1100.loc.cc`；`a.b.1100.loc.cc` 不算，
                 // 泛域名证书只覆盖一级子域。
-                Some(prefix) => {
-                    prefix.ends_with('.') && prefix[..prefix.len() - 1].matches('.').count() == 0
-                }
+                Some(prefix) => prefix.ends_with('.') && !prefix[..prefix.len() - 1].contains('.'),
                 None => false,
             }
         } else {

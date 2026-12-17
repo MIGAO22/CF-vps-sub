@@ -212,13 +212,13 @@ pub fn zone_for(domain: &str, zones: &[String]) -> Option<String> {
         if zone.is_empty() {
             continue;
         }
-        if domain == zone || domain.ends_with(&format!(".{zone}")) {
-            if best
+        let covered = domain == zone || domain.ends_with(&format!(".{zone}"));
+        if covered
+            && best
                 .as_ref()
                 .is_none_or(|current| zone.len() > current.len())
-            {
-                best = Some(zone);
-            }
+        {
+            best = Some(zone);
         }
     }
     best
