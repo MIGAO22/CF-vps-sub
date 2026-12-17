@@ -1095,7 +1095,7 @@ async fn endpoint_setup(
             } else {
                 // 光报「已存在」是不够的：换服务器时端点还在，回源却仍指着旧机器，
                 // 所有提供商节点会一起不通，而面板显示的是配置成功。
-                axisnow::set_endpoint_origin(&state.fetcher, &axis, &entity, &origin)
+                axisnow::set_endpoint_origin(&state.fetcher, &axis, &entity, &domain, &origin)
                     .await
                     .map_err(AppError::bad_request)?;
                 steps.push(json!({

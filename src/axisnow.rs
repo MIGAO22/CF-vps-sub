@@ -314,6 +314,7 @@ pub async fn set_endpoint_origin(
     fetcher: &Fetcher,
     token: &str,
     entity: &JsonValue,
+    domain: &str,
     origin: &str,
 ) -> Result<(), String> {
     let uuid = entity["uuid"]
@@ -321,20 +322,43 @@ pub async fn set_endpoint_origin(
         .filter(|value| !value.is_empty())
         .ok_or_else(|| "AxisNow 端点缺少 uuid".to_string())?;
     let conf = &entity["conf"];
+    let mut addresses = conf["client_address"]["address"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    if addresses.is_empty() {
+        addresses.push(json!(domain));
+    }
+    // GET 回来的 conf 不带 client_address.type，直接回填会被判非法；
+    // 也不要整份重写，别的字段（超时、头部等）会连带丢掉。
+    let mut next_conf = conf.clone();
+    let target = next_conf
+        .as_object_mut()
+        .ok_or_else(|| "AxisNow 端点缺少 conf 结构".to_string())?;
+    target.insert(
+        "client_address".to_string(),
+        json!({ "type": "address", "address": addresses }),
+    );
+    if conf["listen"].is_null() {
+        target.insert(
+            "listen".to_string(),
+            json!({ "http_ports": ["80"], "https_ports": ["443"] }),
+        );
+    }
+    target.insert(
+        "origin".to_string(),
+        json!({
+            "address": { "type": "address", "address": { "servers": [{ "ip": origin }] } },
+            "protocol": conf["origin"]["protocol"].as_str().unwrap_or("https"),
+            "host": origin,
+            "port": conf["origin"]["port"].as_i64().unwrap_or(443)
+        }),
+    );
     let body = json!({
         "type": entity["type"].as_str().unwrap_or("http"),
         "name": entity["name"].clone(),
         "description": entity["description"].clone(),
-        "conf": {
-            "client_address": conf["client_address"].clone(),
-            "listen": conf["listen"].clone(),
-            "origin": {
-                "address": { "type": "address", "address": { "servers": [{ "ip": origin }] } },
-                "protocol": conf["origin"]["protocol"].as_str().unwrap_or("https"),
-                "host": origin,
-                "port": conf["origin"]["port"].as_i64().unwrap_or(443)
-            }
-        }
+        "conf": next_conf,
     });
     api(
         fetcher,
