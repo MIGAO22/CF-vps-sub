@@ -88,7 +88,7 @@ fn transport_findings(query: &JsonValue, out: &mut Vec<Finding>) {
     };
     let on: Vec<&str> = ["eg", "ex", "ws"]
         .iter()
-        .filter(|key| yes(query, **key))
+        .filter(|key| yes(query, key))
         .map(|key| match *key {
             "eg" => "gRPC",
             "ex" => "XHTTP",
@@ -150,7 +150,7 @@ fn credential_findings(query: &JsonValue, user: &str, out: &mut Vec<Finding>) {
 fn source_findings(query: &JsonValue, facts: &Facts, out: &mut Vec<Finding>) {
     let protocols = ["ev", "et", "mess"]
         .iter()
-        .filter(|key| yes(query, **key))
+        .filter(|key| yes(query, key))
         .count();
     if protocols == 0 {
         out.push(Finding::bad(
@@ -308,7 +308,7 @@ pub fn run(query: &JsonValue, user: &str, facts: &Facts, body: &str, target: &st
         "warn" => 1,
         _ => 2,
     };
-    out.sort_by_key(|item| rank(item));
+    out.sort_by_key(rank);
     out
 }
 
