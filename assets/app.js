@@ -386,6 +386,79 @@
             }
         }
 
+        let endpointMappings = {};
+        let endpointAuto = '';
+        let endpointSaved = '';
+        let endpointTimer = null;
+
+        function isHost(value) {
+            return value.length > 3
+                && value.length <= 253
+                && value.includes('.')
+                && /^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$/.test(value);
+        }
+
+        // 与后端 endpoint::derive_endpoint 保持一致：uscfxp -> uscfaxn，其余加 -axn
+        function deriveEndpoint(origin) {
+            const at = origin.indexOf('.');
+            if (at <= 0) return '';
+            const label = origin.slice(0, at);
+            const parent = origin.slice(at + 1);
+            if (!parent.includes('.')) return '';
+            let base;
+            if (label.endsWith('axn')) base = label;
+            else if (label.endsWith('fxp')) base = label.slice(0, -3) + 'faxn';
+            else base = label + '-axn';
+            if (base.length > 63) return '';
+            return base + '.' + parent;
+        }
+
+        function syncEndpointFromOrigin() {
+            const home = document.getElementById('domain');
+            const originBox = document.getElementById('endpointOrigin');
+            const domainBox = document.getElementById('endpointDomain');
+            if (!home || !originBox || !domainBox) return;
+            const origin = home.value.trim().toLowerCase();
+            originBox.value = origin;
+            if (!origin) return;
+            const auto = endpointMappings[origin] || deriveEndpoint(origin);
+            const current = domainBox.value.trim();
+            // 用户手改过的值不覆盖；只有空着或还是我们上次填的才自动跟
+            if (auto && (current === '' || current === endpointAuto)) {
+                domainBox.value = auto;
+            }
+            endpointAuto = auto;
+            clearTimeout(endpointTimer);
+            endpointTimer = setTimeout(autoSaveEndpoint, 900);
+        }
+
+        async function autoSaveEndpoint() {
+            const domain = (document.getElementById('endpointDomain').value || '').trim().toLowerCase();
+            const origin = (document.getElementById('endpointOrigin').value || '').trim().toLowerCase();
+            const key = domain + '|' + origin;
+            if (!isHost(domain) || !isHost(origin) || key === endpointSaved) return;
+            try {
+                const data = await postEndpoint('api/endpoint', { domain: domain, origin: origin });
+                endpointSaved = key;
+                endpointMappings[origin] = domain;
+                // 保存成功后重新认领这个值，否则切到别的源站时不会被自动替换
+                endpointAuto = domain;
+                endpointNote('已自动保存：提供商节点 SNI = ' + (data.sni_in_use || domain)
+                    + '（来自' + (data.sni_source || '页面') + '）。换服务器后请再点一次「配置回源」。');
+            } catch (error) {
+                endpointNote('端点自动保存失败：' + error.message);
+            }
+        }
+
+        function setupEndpointSync() {
+            const home = document.getElementById('domain');
+            const domainBox = document.getElementById('endpointDomain');
+            if (home) home.addEventListener('input', syncEndpointFromOrigin);
+            if (domainBox) {
+                domainBox.addEventListener('input', function () { endpointAuto = ''; });
+            }
+        }
+
         let cfPicked = '';
         let marketPingRetried = false;
 
@@ -525,6 +598,10 @@
                 if (domainBox && !domainBox.value) domainBox.value = data.domain || '';
                 if (originBox && !originBox.value) originBox.value = data.origin || '';
                 renderCfTokens(data.cf_tokens || []);
+                (data.mappings || []).forEach(function (item) {
+                    endpointMappings[item.origin] = item.domain;
+                });
+                endpointSaved = (data.domain || '') + '|' + (data.origin || '');
                 const cert = data.cert || {};
                 const btn = document.getElementById('certIssueBtn');
                 if (btn) {
@@ -756,6 +833,7 @@
             if (marketEl) marketEl.classList.toggle('active', marketOn);
             applyIPGroupSwitch();
             applyMarketGroupSwitch();
+            setupEndpointSync();
         }
 
         // 服务端已实现原生输出的客户端类型；不在表里的类型只有打开第三方转换才可用

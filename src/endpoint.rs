@@ -16,6 +16,16 @@ pub struct Endpoint {
     pub domain: String,
     /// 边缘回源的目标，例如 hkcfxp.example.com
     pub origin: String,
+    /// 回源域名 → 端点域名 的历史。换服务器时靠它把以前建过的端点名取回来，
+    /// 避免同一个源站反复生成新端点、反复签证书。
+    #[serde(default)]
+    pub mappings: Vec<OriginMapping>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct OriginMapping {
+    pub origin: String,
+    pub domain: String,
 }
 
 #[derive(Debug, Clone)]
@@ -70,7 +80,10 @@ impl EndpointStore {
     pub fn set(&self, domain: &str, origin: &str) -> anyhow::Result<Endpoint> {
         let domain = normalize_host(domain, "端点域名")?;
         let origin = normalize_host(origin, "回源域名")?;
-        let endpoint = Endpoint { domain, origin };
+        let mut endpoint = self.get();
+        endpoint.domain = domain;
+        endpoint.origin = origin.clone();
+        endpoint.upsert_mapping(&origin);
         if !self.path.as_os_str().is_empty() {
             persist(&self.path, &endpoint)?;
         }
@@ -79,6 +92,26 @@ impl EndpointStore {
             .write()
             .unwrap_or_else(|error| error.into_inner()) = endpoint.clone();
         Ok(endpoint)
+    }
+
+    /// 这个回源域名以前用过哪个端点名。
+    pub fn domain_for(&self, origin: &str) -> Option<String> {
+        let origin = origin.trim().to_ascii_lowercase();
+        self.get()
+            .mappings
+            .iter()
+            .find(|item| item.origin == origin)
+            .map(|item| item.domain.clone())
+    }
+
+    /// 同一源站在历史里占几条，用来确认改名不会累积旧记录。
+    pub fn mappings_for(&self, origin: &str) -> usize {
+        let origin = origin.trim().to_ascii_lowercase();
+        self.get()
+            .mappings
+            .iter()
+            .filter(|item| item.origin == origin)
+            .count()
     }
 
     pub fn clear(&self) -> anyhow::Result<()> {
@@ -101,6 +134,45 @@ impl IntoOption for String {
     fn into_option(self) -> Option<String> {
         if self.is_empty() { None } else { Some(self) }
     }
+}
+
+impl Endpoint {
+    /// 记录「这个回源域名用的是这个端点名」。同一个源站换名字时覆盖旧记录，
+    /// 历史里只保留最后一次，避免映射表越攒越多条无效组合。
+    fn upsert_mapping(&mut self, origin: &str) {
+        self.mappings.retain(|item| item.origin != origin);
+        self.mappings.push(OriginMapping {
+            origin: origin.to_string(),
+            domain: self.domain.clone(),
+        });
+        if self.mappings.len() > 20 {
+            let excess = self.mappings.len() - 20;
+            self.mappings.drain(..excess);
+        }
+    }
+}
+
+/// 由回源域名推出一个端点域名建议。`uscfxp.example.com -> uscfaxn.example.com`，
+/// 其它命名的源站退化成 `<原名>-axn.<父域>`。只是默认值，页面里可以改。
+pub fn derive_endpoint(origin: &str) -> Option<String> {
+    let origin = origin.trim().to_ascii_lowercase();
+    let at = origin.find('.')?;
+    let label = &origin[..at];
+    let parent = &origin[at + 1..];
+    if label.is_empty() || !parent.contains('.') {
+        return None;
+    }
+    let base = if label.ends_with("axn") {
+        label.to_string()
+    } else if let Some(head) = label.strip_suffix("fxp") {
+        format!("{head}faxn")
+    } else {
+        format!("{label}-axn")
+    };
+    if base.len() > 63 {
+        return None;
+    }
+    Some(format!("{base}.{parent}"))
 }
 
 /// 只接受主机名，不接受 URL、端口或通配符——这三样写错了都会让边缘选路失败，
@@ -170,6 +242,70 @@ mod tests {
             "cf-vps-sub-endpoint-{}-{name}.json",
             std::process::id()
         ))
+    }
+
+    #[test]
+    fn derives_the_endpoint_name_from_the_origin() {
+        assert_eq!(
+            derive_endpoint("uscfxp.1100.loc.cc").as_deref(),
+            Some("uscfaxn.1100.loc.cc")
+        );
+        assert_eq!(
+            derive_endpoint("HKCFXP.1100.Loc.CC").as_deref(),
+            Some("hkcfaxn.1100.loc.cc")
+        );
+        // 已经是端点命名就不要再叠一层
+        assert_eq!(
+            derive_endpoint("uscfaxn.1100.loc.cc").as_deref(),
+            Some("uscfaxn.1100.loc.cc")
+        );
+        // 普通命名退化成 -axn 后缀
+        assert_eq!(
+            derive_endpoint("proxy.example.com").as_deref(),
+            Some("proxy-axn.example.com")
+        );
+        // 单层主机名推不出父域
+        assert_eq!(derive_endpoint("localhost"), None);
+        assert_eq!(derive_endpoint("example.com"), None);
+    }
+
+    #[test]
+    fn remembers_which_endpoint_belongs_to_which_origin() {
+        let file = path("mapping");
+        let _ = std::fs::remove_file(&file);
+        let store = EndpointStore::new(file.clone());
+        store
+            .set("uscfaxn.1100.loc.cc", "uscfxp.1100.loc.cc")
+            .unwrap();
+        store
+            .set("cfaxn.1100.loc.cc", "hkcfxp.1100.loc.cc")
+            .unwrap();
+        // 换回旧服务器时取回旧端点名，而不是又生成一个新的
+        let reopened = EndpointStore::new(file.clone());
+        assert_eq!(
+            reopened.domain_for("hkcfxp.1100.loc.cc").as_deref(),
+            Some("cfaxn.1100.loc.cc")
+        );
+        assert_eq!(
+            reopened.domain_for("HKCFXP.1100.loc.cc").as_deref(),
+            Some("cfaxn.1100.loc.cc")
+        );
+        assert_eq!(
+            reopened.domain_for("uscfxp.1100.loc.cc").as_deref(),
+            Some("uscfaxn.1100.loc.cc")
+        );
+        assert_eq!(reopened.domain_for("never.used.example.com"), None);
+        // 同一源站改名只留最后一条
+        reopened
+            .set("cfaxn2.1100.loc.cc", "hkcfxp.1100.loc.cc")
+            .unwrap();
+        let again = EndpointStore::new(file.clone());
+        assert_eq!(again.mappings_for("hkcfxp.1100.loc.cc"), 1);
+        assert_eq!(
+            again.domain_for("hkcfxp.1100.loc.cc").as_deref(),
+            Some("cfaxn2.1100.loc.cc")
+        );
+        let _ = std::fs::remove_file(&file);
     }
 
     #[test]

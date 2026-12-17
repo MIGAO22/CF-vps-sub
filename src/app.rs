@@ -825,6 +825,9 @@ async fn save_endpoint(
         "domain": saved.domain,
         "origin": saved.origin,
         "sni_in_use": state.provider_sni(),
+        "sni_source": state
+            .endpoint
+            .sni_source(state.config.axisnow_sni.as_deref()),
     })))
 }
 
@@ -892,6 +895,9 @@ async fn endpoint_status(
             .endpoint
             .sni_source(state.config.axisnow_sni.as_deref()),
         "cf_tokens": state.cf.list(),
+        // 前端靠这张表在切换首页域名时取回以前用过的端点名
+        "mappings": saved.mappings.clone(),
+        "suggested": endpoint::derive_endpoint(&saved.origin),
     });
     // 没填端点域名时不碰远端，免得首页加载被三次外部请求拖住
     let deep = params.get("deep").is_some_and(|value| value == "1");
