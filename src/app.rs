@@ -956,7 +956,7 @@ async fn endpoint_setup(
         .cf
         .token(form.uuid.as_deref())
         .ok_or_else(|| AppError::bad_request("先保存一把 Cloudflare 令牌"))?;
-    let Endpoint { domain, origin } = state.endpoint.get();
+    let Endpoint { domain, origin, .. } = state.endpoint.get();
     if domain.is_empty() || origin.is_empty() {
         return Err(AppError::bad_request("先填写端点域名和回源域名"));
     }
