@@ -596,6 +596,19 @@
             white-space: nowrap;
         }
         .source-grid .tls-mode-btn { min-height: 40px; }
+        /* 组开关关掉时整组置灰且不可点，比隐藏更容易看出是"被关了"而不是"没数据" */
+        .group-disabled .tls-mode-btn,
+        .group-disabled .client-btn,
+        .group-disabled input {
+            opacity: 0.42;
+            pointer-events: none;
+            filter: grayscale(0.7);
+        }
+        .group-subtitle {
+            display: block;
+            margin-top: 14px;
+            font-weight: 600;
+        }
         .option-grid .tls-mode-btn { flex: 1 1 96px; }
         .client-grid .client-btn { flex: 1 1 120px; }
         .nested-panel {

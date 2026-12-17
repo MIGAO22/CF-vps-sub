@@ -623,6 +623,8 @@ mod tests {
             axisnow_store: std::path::PathBuf::new(),
             market_store: std::path::PathBuf::new(),
             axisnow_sni: None,
+            cf_store: std::path::PathBuf::new(),
+            endpoint_store: std::path::PathBuf::new(),
         }
     }
 

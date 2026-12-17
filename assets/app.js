@@ -182,7 +182,7 @@
             if (persist !== false) {
                 try { localStorage.setItem('cfSubPage', showSettings ? 'settings' : 'home'); } catch (error) {}
             }
-            if (showSettings) loadAxisnowStatus(); else loadMarket();
+            if (showSettings) { loadAxisnowStatus(); } else { loadMarket(); loadEndpointPanel(false); }
             window.scrollTo({ top: 0, behavior: 'smooth' });
         }
 
@@ -371,6 +371,193 @@
             }
         }
 
+        let cfPicked = '';
+
+        function endpointNote(text) {
+            const box = document.getElementById('endpointStatus');
+            if (box) box.textContent = text;
+        }
+
+        async function postEndpoint(action, fields) {
+            const body = new URLSearchParams(fields || {});
+            body.set('csrf_token', axisnowCsrf());
+            const response = await fetch(action, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: body
+            });
+            const data = await response.json();
+            if (!response.ok || data.ok !== true) {
+                throw new Error(data.reason || data.error || ('HTTP ' + response.status));
+            }
+            return data;
+        }
+
+        function renderSteps(steps) {
+            return (steps || []).map(function (item) {
+                return Object.keys(item).map(function (key) {
+                    return key === 'step' ? item[key] : ('：' + item[key]);
+                }).join('');
+            }).join('；');
+        }
+
+        async function saveEndpointFields() {
+            const domain = (document.getElementById('endpointDomain').value || '').trim();
+            const origin = (document.getElementById('endpointOrigin').value || '').trim();
+            if (!domain || !origin) { endpointNote('端点域名和回源域名都要填。'); return; }
+            endpointNote('保存中…');
+            try {
+                const data = await postEndpoint('api/endpoint', { domain: domain, origin: origin });
+                endpointNote('已保存。提供商节点会用 ' + (data.sni_in_use || domain) + ' 作为 SNI/Host。');
+                loadEndpointPanel(true);
+            } catch (error) {
+                endpointNote('保存失败：' + error.message);
+            }
+        }
+
+        async function saveCfToken() {
+            const box = document.getElementById('cfToken');
+            const value = (box.value || '').trim();
+            if (!value) { endpointNote('先粘贴一把 Cloudflare 令牌。'); return; }
+            endpointNote('保存并校验令牌中…');
+            try {
+                const data = await postEndpoint('api/cf-token', {
+                    token: value,
+                    label: (document.getElementById('cfLabel').value || '').trim()
+                });
+                box.value = '';
+                document.getElementById('cfLabel').value = '';
+                cfPicked = data.uuid;
+                const zones = data.zones || [];
+                endpointNote('令牌已保存（末 4 位 ' + data.tail + '），可见区域：'
+                    + (zones.length ? zones.join('、') : '无（权限不足或没有区域）'));
+                loadEndpointPanel(true);
+            } catch (error) {
+                endpointNote('令牌已保存，但校验失败：' + error.message);
+                loadEndpointPanel(false);
+            }
+        }
+
+        function pickCfToken(uuid) {
+            cfPicked = uuid;
+            loadEndpointPanel(true);
+        }
+
+        async function removeCfToken(uuid) {
+            try {
+                await postEndpoint('api/cf-token-remove', { uuid: uuid });
+                if (cfPicked === uuid) cfPicked = '';
+                loadEndpointPanel(false);
+            } catch (error) {
+                endpointNote('删除失败：' + error.message);
+            }
+        }
+
+        async function runEndpointSetup() {
+            endpointNote('配置回源中：校验所有权、补 TXT、建端点域…');
+            try {
+                const data = await postEndpoint('api/endpoint-setup', { uuid: cfPicked });
+                endpointNote('回源配置完成 —— ' + renderSteps(data.steps));
+                loadEndpointPanel(true);
+            } catch (error) {
+                endpointNote('配置回源失败：' + error.message);
+            }
+        }
+
+        async function runCertIssue() {
+            const btn = document.getElementById('certIssueBtn');
+            if (btn) btn.disabled = true;
+            endpointNote('申请证书中：补 DCV CNAME、触发校验、等待签发（最多约 20 秒）…');
+            try {
+                const data = await postEndpoint('api/cert-issue', { uuid: cfPicked });
+                if (data.state === 'valid') {
+                    const cert = data.cert || {};
+                    const until = cert.expire ? new Date(cert.expire * 1000).toLocaleDateString() : '未知';
+                    endpointNote('证书可用 —— 颁发者 ' + (cert.organization || cert.issuer || '公网 CA')
+                        + '，到期 ' + until + '。' + renderSteps(data.steps));
+                } else {
+                    endpointNote('签发进行中（' + data.state + '）—— ' + renderSteps(data.steps)
+                        + '。稍后重新打开本页会自动刷新状态。');
+                }
+            } catch (error) {
+                endpointNote('申请证书失败：' + error.message);
+            } finally {
+                if (btn) btn.disabled = false;
+                loadEndpointPanel(true);
+            }
+        }
+
+        async function loadEndpointPanel(deep) {
+            const note = document.getElementById('endpointStatus');
+            const controller = new AbortController();
+            const timer = setTimeout(function () { controller.abort(); }, 25000);
+            try {
+                const response = await fetch('api/endpoint-status?deep=' + (deep ? '1' : '0'), {
+                    credentials: 'same-origin',
+                    headers: { 'Accept': 'application/json' },
+                    signal: controller.signal
+                });
+                if (response.status === 404) {
+                    if (note) note.textContent = '登录后才能读取端点状态。';
+                    return;
+                }
+                const data = await response.json();
+                if (!data.ok) throw new Error(data.error || '读取失败');
+                const domainBox = document.getElementById('endpointDomain');
+                const originBox = document.getElementById('endpointOrigin');
+                if (domainBox && !domainBox.value) domainBox.value = data.domain || '';
+                if (originBox && !originBox.value) originBox.value = data.origin || '';
+                renderCfTokens(data.cf_tokens || []);
+                const cert = data.cert || {};
+                const btn = document.getElementById('certIssueBtn');
+                if (btn) {
+                    btn.textContent = cert.state === 'valid' ? '证书已就绪' : '申请证书';
+                    btn.classList.toggle('active', cert.state === 'valid');
+                }
+                if (cert.state === 'valid' && note) {
+                    const until = cert.expire ? new Date(cert.expire * 1000).toLocaleDateString() : '未知';
+                    note.textContent = '端点 ' + (data.domain || '-') + '，回源 ' + (data.origin || '-')
+                        + '，所有权 ' + (data.verified || '-') + '，证书有效（'
+                        + (cert.organization || cert.issuer || '公网 CA') + '，到期 ' + until + '）。';
+                }
+            } catch (error) {
+                if (note && deep) note.textContent = '读取端点状态失败：' + error.message;
+            } finally {
+                clearTimeout(timer);
+            }
+        }
+
+        function renderCfTokens(tokens) {
+            const box = document.getElementById('cfTokenOptions');
+            if (!box) return;
+            box.innerHTML = '';
+            tokens.forEach(function (item) {
+                const chip = document.createElement('button');
+                chip.type = 'button';
+                chip.className = 'tls-mode-btn' + (item.uuid === cfPicked ? ' active' : '');
+                chip.setAttribute('data-action', 'pickCfToken');
+                chip.setAttribute('data-args', JSON.stringify([item.uuid]));
+                chip.textContent = (item.label || '令牌') + ' ·' + item.tail;
+                chip.title = '点击选用这把令牌';
+                box.appendChild(chip);
+                const drop = document.createElement('button');
+                drop.type = 'button';
+                drop.className = 'tls-mode-btn';
+                drop.setAttribute('data-action', 'removeCfToken');
+                drop.setAttribute('data-args', JSON.stringify([item.uuid]));
+                drop.textContent = '×';
+                drop.title = '删除这把令牌';
+                box.appendChild(drop);
+            });
+            if (!tokens.length) {
+                const hint = document.createElement('span');
+                hint.className = 'settings-help';
+                hint.textContent = '还没有保存任何 Cloudflare 令牌。';
+                box.appendChild(hint);
+            }
+        }
+
         async function toggleMarketProvider(uuid, subscribe, inviteCode) {
             const status = document.getElementById('marketStatus');
             if (status) status.textContent = subscribe ? ('正在订阅 ' + inviteCode + ' …') : '正在取消选择…';
@@ -536,6 +723,22 @@
             switches.switchRsInline = rsInline;
             const rsEl = document.getElementById('switchRsInline');
             if (rsEl) rsEl.classList.toggle('active', rsInline);
+
+            // 两个组开关默认开着，只恢复用户显式关过的状态
+            let ipGroupOn = true;
+            let marketOn = true;
+            try {
+                ipGroupOn = localStorage.getItem('cfSubIPSources') !== '0';
+                marketOn = localStorage.getItem('cfSubMarket') !== '0';
+            } catch (error) {}
+            switches.switchIPSources = ipGroupOn;
+            switches.switchMarket = marketOn;
+            const ipGroupEl = document.getElementById('switchIPSources');
+            if (ipGroupEl) ipGroupEl.classList.toggle('active', ipGroupOn);
+            const marketEl = document.getElementById('switchMarket');
+            if (marketEl) marketEl.classList.toggle('active', marketOn);
+            applyIPGroupSwitch();
+            applyMarketGroupSwitch();
         }
 
         // 服务端已实现原生输出的客户端类型；不在表里的类型只有打开第三方转换才可用
@@ -603,6 +806,8 @@
 
         let switches = {
             switchDomain: true,
+            switchIPSources: true,
+            switchMarket: true,
             // switchIP 和 switchGitHub 已移除，改用 ipSources 多选按钮组
             switchVL: true,
             switchTJ: false,
@@ -679,14 +884,69 @@
                 btn.classList.add('active');
                 if (checkbox) checkbox.checked = true;
             }
+            // 「AxisNow 提供商」这个来源和上面的组开关是同一件事，双向同步
+            if (source === 'market') {
+                const on = btn.classList.contains('active');
+                switches.switchMarket = on;
+                const switchEl = document.getElementById('switchMarket');
+                if (switchEl) switchEl.classList.toggle('active', on);
+                const marketGroup = document.getElementById('marketGroup');
+                if (marketGroup) marketGroup.classList.toggle('group-disabled', !on);
+                try { localStorage.setItem('cfSubMarket', on ? '1' : '0'); } catch (error) {}
+            }
+        }
+
+        function setSourceActive(key, on) {
+            const btn = document.querySelector('[data-source="' + key + '"]');
+            if (!btn) return;
+            btn.classList.toggle('active', on);
+            const hidden = document.getElementById(ipSourceInputId(key));
+            if (hidden) hidden.checked = on;
+        }
+
+        function activeIPSources() {
+            return Array.from(document.querySelectorAll('[data-source]')).filter(function (btn) {
+                return btn.classList.contains('active');
+            }).map(function (btn) {
+                return btn.getAttribute('data-source');
+            });
+        }
+
+        function defaultIPSources() {
+            const meta = document.querySelector('meta[name="default-ip-sources"]');
+            return (meta ? meta.content : '').split(',').map(function (item) {
+                return item.trim();
+            }).filter(Boolean);
+        }
+
+        // 关组时把当前多选快照下来，重新打开原样恢复，免得用户再点一遍 22 个按钮
+        function applyIPGroupSwitch() {
+            const group = document.getElementById('ipSourceGroup');
+            if (group) group.classList.toggle('group-disabled', !switches.switchIPSources);
+            if (!switches.switchIPSources) {
+                let saved = null;
+                try { saved = JSON.parse(localStorage.getItem('cfSubIPSelection') || 'null'); } catch (error) {}
+                if (!Array.isArray(saved) || !saved.length) {
+                    try { localStorage.setItem('cfSubIPSelection', JSON.stringify(activeIPSources())); } catch (error) {}
+                }
+                activeIPSources().forEach(function (key) { setSourceActive(key, false); });
+                return;
+            }
+            let restored = null;
+            try { restored = JSON.parse(localStorage.getItem('cfSubIPSelection') || 'null'); } catch (error) {}
+            const keys = Array.isArray(restored) && restored.length ? restored : defaultIPSources();
+            keys.forEach(function (key) { setSourceActive(key, true); });
+        }
+
+        function applyMarketGroupSwitch() {
+            const group = document.getElementById('marketGroup');
+            if (group) group.classList.toggle('group-disabled', !switches.switchMarket);
+            setSourceActive('market', switches.switchMarket);
         }
 
         function getSelectedIPSources() {
-            return Array.from(document.querySelectorAll('[data-source]')).filter(function (button) {
-                return button.classList.contains('active');
-            }).map(function (button) {
-                return button.getAttribute('data-source');
-            });
+            if (!switches.switchIPSources) return [];
+            return activeIPSources();
         }
 
         // [新增] 同步IP版本和运营商选择的UI按钮状态（从URL参数或默认值同步到按钮视觉状态）
@@ -929,6 +1189,16 @@
             }
             if (id === 'switchRsInline') {
                 try { localStorage.setItem('cfSubRsInline', switches.switchRsInline ? '1' : '0'); } catch (error) {}
+            }
+            if (id === 'switchIPSources') {
+                try { localStorage.setItem('cfSubIPSources', switches.switchIPSources ? '1' : '0'); } catch (error) {}
+                applyIPGroupSwitch();
+                estimateNodeCount();
+            }
+            if (id === 'switchMarket') {
+                try { localStorage.setItem('cfSubMarket', switches.switchMarket ? '1' : '0'); } catch (error) {}
+                applyMarketGroupSwitch();
+                estimateNodeCount();
             }
             if (id === 'switchDomain') {
                 const domainSrcGroup = document.getElementById('domainSourceGroup');
@@ -1298,7 +1568,8 @@
 
             // 获取选中的IP来源
             const selectedSources = getSelectedIPSources();
-            const ipSourcesParam = selectedSources.join(',');
+            // 整组关掉时不能留空：空值会被服务端当成"没传参数"而回落到默认来源
+            const ipSourcesParam = selectedSources.length ? selectedSources.join(',') : 'none';
 
             // 获取选中的优选域名来源
             const domainSourcesParam = getSelectedDomainSources().join(',');

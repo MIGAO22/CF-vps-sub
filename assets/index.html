@@ -77,18 +77,51 @@
                 </div>
 
                 <div class="settings-section">
-                    <div class="form-group">
+                    <div class="list-item" data-action="toggleSwitch" data-args="[&quot;switchIPSources&quot;]">
+                        <div>
+                            <div class="list-item-label">启用优选 IP 来源</div>
+                            <div class="list-item-description">关闭后订阅不含任何优选 IP 节点，只保留上面的优选域名；下面选过的组合会记住，重新打开即恢复</div>
+                        </div>
+                        <div class="switch active" id="switchIPSources"></div>
+                    </div>
+                    <div class="form-group" id="ipSourceGroup">
                         <label>优选 IP 来源（可多选，自动换行）</label>
                         <div class="source-grid" id="ipSourceOptions"></div>
                     </div>
                 </div>
 
                 <div class="settings-section">
-                    <div class="form-group">
+                    <div class="list-item" data-action="toggleSwitch" data-args="[&quot;switchMarket&quot;]">
+                        <div>
+                            <div class="list-item-label">启用 AxisNow 边缘市场</div>
+                            <div class="list-item-description">关闭后订阅不含提供商线路，也不再生成「AxisNow提供商」分组；提供商的订阅关系保留，只是不下发节点</div>
+                        </div>
+                        <div class="switch active" id="switchMarket"></div>
+                    </div>
+                    <div class="form-group" id="marketGroup">
                         <label>AxisNow 边缘市场（点一下即订阅或取消，订阅后单独成组）</label>
                         <div class="source-grid" id="marketOptions"></div>
                         <div class="status-box" id="marketStatus">正在读取边缘市场…</div>
-                        <p class="settings-help">被选中的提供商会汇总进订阅文件里的「AxisNow提供商」分组，只含这些线路，可在客户端整组手动切换。流量经过第三方边缘，受其免费额度约束。</p>
+                        <p class="settings-help">被选中的提供商会汇总进订阅文件里的「AxisNow提供商」分组，只含这些线路，可在客户端整组手动切换。流量经过第三方边缘，受其免费额度约束，且边缘能看到你访问的目标域名。</p>
+
+                        <label class="group-subtitle">提供商线路的端点域名</label>
+                        <div class="settings-actions">
+                            <input type="text" id="endpointDomain" placeholder="端点域名，例如 cfaxn.example.com" autocomplete="off">
+                            <input type="text" id="endpointOrigin" placeholder="回源域名，例如 hkcfxp.example.com" autocomplete="off">
+                            <button type="button" class="client-btn" data-action="saveEndpointFields">保存</button>
+                        </div>
+                        <div class="settings-actions">
+                            <input type="password" id="cfToken" placeholder="粘贴 Cloudflare API 令牌（需 Zone DNS 编辑权限）" autocomplete="new-password">
+                            <input type="text" id="cfLabel" placeholder="备注，可留空" autocomplete="off">
+                            <button type="button" class="client-btn" data-action="saveCfToken">保存令牌</button>
+                        </div>
+                        <div class="source-grid" id="cfTokenOptions"></div>
+                        <div class="settings-actions">
+                            <button type="button" class="client-btn" data-action="runEndpointSetup">配置回源</button>
+                            <button type="button" class="client-btn" id="certIssueBtn" data-action="runCertIssue">申请证书</button>
+                        </div>
+                        <div class="status-box" id="endpointStatus">填好两个域名并保存一把 Cloudflare 令牌后，先点「配置回源」，再点「申请证书」。</div>
+                        <p class="settings-help">端点域名不是网站，不需要在 DNS 里解析：它只作为 TLS SNI 和回源 Host，让提供商的边缘知道该把流量转给谁。「配置回源」负责所有权验证 TXT 与端点域；「申请证书」会先检测有没有可用的公网证书，缺记录时自动补 DCV CNAME 再签发。已存在的记录一律跳过，不会覆盖你手写的解析。</p>
                     </div>
                 </div>
 

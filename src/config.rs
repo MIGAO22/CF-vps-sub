@@ -66,6 +66,10 @@ pub struct Config {
     /// 提供商线路的 SNI/Host。AxisNow 边缘是按域名路由的七层反代，
     /// 必须用租户在 AxisNow 注册并验证过的端点域名，不能再用源站域名。
     pub axisnow_sni: Option<String>,
+    /// Cloudflare API 令牌清单，与密钥同目录
+    pub cf_store: PathBuf,
+    /// 端点域名与回源域名，供「配置回源 / 生成证书」使用
+    pub endpoint_store: PathBuf,
 }
 
 impl Config {
@@ -184,11 +188,14 @@ impl Config {
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("/var/lib/cf-vps-sub/axisnow.json"));
         // 市场选择与密钥放在同一个私有状态下拉目录，避免多一个可配错的开关
-        let market_store = axisnow_store
+        let state_dir = axisnow_store
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
-            .map(|parent| parent.join("market.json"))
-            .unwrap_or_else(|| PathBuf::from("/var/lib/cf-vps-sub/market.json"));
+            .map(|parent| parent.to_path_buf())
+            .unwrap_or_else(|| PathBuf::from("/var/lib/cf-vps-sub"));
+        let market_store = state_dir.join("market.json");
+        let cf_store = state_dir.join("cf-tokens.json");
+        let endpoint_store = state_dir.join("endpoint.json");
 
         Ok(Self {
             host,
@@ -229,6 +236,8 @@ impl Config {
             axisnow_store,
             market_store,
             axisnow_sni,
+            cf_store,
+            endpoint_store,
         })
     }
 

@@ -117,11 +117,22 @@ impl Fetcher {
         headers: HeaderMap,
         body: &[u8],
     ) -> Result<FetchResponse, FetchError> {
+        self.send_json(Method::POST, url, headers, body).await
+    }
+
+    /// 写操作统一入口。同样不跟随重定向，PUT/PATCH/DELETE 被重定向后语义会变。
+    pub async fn send_json(
+        &self,
+        method: Method,
+        url: &str,
+        headers: HeaderMap,
+        body: &[u8],
+    ) -> Result<FetchResponse, FetchError> {
         let target = Url::parse(url).map_err(|_| FetchError::InvalidUrl("无法解析".into()))?;
         validate_url(&target)?;
         let response = self
             .client
-            .post(target)
+            .request(method, target)
             .timeout(self.timeout)
             .headers(headers)
             .body(body.to_vec())

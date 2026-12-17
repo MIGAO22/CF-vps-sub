@@ -155,6 +155,254 @@ pub async fn verify(fetcher: &Fetcher, token: &str) -> JsonValue {
     })
 }
 
+/// 供「配置回源 / 生成证书」两个按钮复用的 AxisNow 调用。
+/// 全部走浏览器 UA 并解析 `{success, errors[], result}` 信封；错误只带说明，不带令牌。
+async fn api(
+    fetcher: &Fetcher,
+    method: reqwest::Method,
+    path: &str,
+    token: &str,
+    body: Option<&JsonValue>,
+) -> Result<JsonValue, String> {
+    let url = format!("{API_BASE}{path}");
+    let auth = format!("Bearer {token}");
+    let headers = header_map(&[
+        ("User-Agent", BROWSER_UA),
+        ("Accept", "application/json"),
+        ("Content-Type", "application/json"),
+        ("Authorization", auth.as_str()),
+    ]);
+    let payload = body.map(|value| value.to_string()).unwrap_or_default();
+    let response = match method {
+        reqwest::Method::GET => fetcher.get_with_headers(&url, headers).await,
+        _ => {
+            fetcher
+                .send_json(method, &url, headers, payload.as_bytes())
+                .await
+        }
+    }
+    .map_err(|error| format!("请求 AxisNow 失败: {error}"))?;
+    let text = String::from_utf8_lossy(&response.bytes).to_string();
+    let parsed: JsonValue = serde_json::from_str(&text).map_err(|_| {
+        format!(
+            "AxisNow 返回不是 JSON（HTTP {}），可能被风控拦截",
+            response.status.as_u16()
+        )
+    })?;
+    if parsed["success"].as_bool() != Some(true) {
+        let message = parsed["errors"]
+            .get(0)
+            .and_then(|item| item["message"].as_str())
+            .unwrap_or("未知错误");
+        return Err(format!("AxisNow 拒绝请求: {message}"));
+    }
+    Ok(parsed["result"].clone())
+}
+
+/// 证书能不能覆盖这个域名：精确同名，或 SAN 里有 `*.父域` 且域名正好是它的一级子域。
+pub fn cert_covers(subjects: &[String], domain: &str) -> bool {
+    let domain = domain.trim().to_ascii_lowercase();
+    subjects.iter().any(|entry| {
+        let entry = entry.trim().to_ascii_lowercase();
+        if entry == domain {
+            return true;
+        }
+        if let Some(wildcard) = entry.strip_prefix("*.") {
+            match domain.strip_suffix(wildcard) {
+                // `cfaxn.1100.loc.cc` 命中 `*.1100.loc.cc`；`a.b.1100.loc.cc` 不算，
+                // 泛域名证书只覆盖一级子域。
+                Some(prefix) => {
+                    prefix.ends_with('.') && prefix[..prefix.len() - 1].matches('.').count() == 0
+                }
+                None => false,
+            }
+        } else {
+            false
+        }
+    })
+}
+
+/// 端点域名 `cfaxn.1100.loc.cc` 申请泛域名证书时用上一级 `1100.loc.cc`，
+/// 一张证书覆盖该子树里以后所有端点域名，DCV 记录也只用一条。
+pub fn certificate_scope(domain: &str) -> Option<String> {
+    let domain = domain.trim().to_ascii_lowercase();
+    let at = domain.find('.')?;
+    let parent = &domain[at + 1..];
+    if parent.is_empty() || !parent.contains('.') {
+        return None;
+    }
+    Some(parent.to_string())
+}
+
+pub async fn find_verification(
+    fetcher: &Fetcher,
+    token: &str,
+    domain: &str,
+) -> Result<Option<JsonValue>, String> {
+    let result = api(
+        fetcher,
+        reqwest::Method::POST,
+        "/endpoints/domain_verifications/filter",
+        token,
+        Some(&json!({ "page": 1, "per_page": 50 })),
+    )
+    .await?;
+    Ok(result
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .find(|item| item["domain"].as_str() == Some(domain)))
+}
+
+pub async fn create_verification(
+    fetcher: &Fetcher,
+    token: &str,
+    domain: &str,
+) -> Result<JsonValue, String> {
+    api(
+        fetcher,
+        reqwest::Method::POST,
+        "/endpoints/domain_verifications",
+        token,
+        Some(&json!({ "domain": domain, "mode": "create" })),
+    )
+    .await
+}
+
+pub async fn endpoint_uuid(
+    fetcher: &Fetcher,
+    token: &str,
+    domain: &str,
+) -> Result<Option<String>, String> {
+    let result = api(
+        fetcher,
+        reqwest::Method::GET,
+        "/endpoints/entities?per_page=100",
+        token,
+        None,
+    )
+    .await?;
+    Ok(result
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .find(|item| {
+            item["conf"]["client_address"]["address"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .iter()
+                .any(|entry| entry.as_str() == Some(domain))
+        })
+        .and_then(|item| item["uuid"].as_str())
+        .map(ToString::to_string))
+}
+
+pub async fn create_endpoint(
+    fetcher: &Fetcher,
+    token: &str,
+    domain: &str,
+    origin: &str,
+) -> Result<String, String> {
+    let body = json!({
+        "type": "http",
+        "name": format!("cf-vps-sub {domain}"),
+        "description": "CF-vps-sub 自动创建：经 AxisNow 边缘回源",
+        "conf": {
+            "client_address": { "type": "address", "address": [domain] },
+            "listen": { "http_ports": ["80"], "https_ports": ["443"] },
+            "origin": {
+                "address": { "type": "address", "address": { "servers": [{ "ip": origin }] } },
+                "protocol": "https",
+                // 回源 Host 必须等于源站域名，留空会沿用访问域名，边缘拿端点域名去问
+                // Cloudflare，源站找不到站点直接 502。
+                "host": origin,
+                "port": 443
+            }
+        }
+    });
+    let result = api(
+        fetcher,
+        reqwest::Method::POST,
+        "/endpoints/entities",
+        token,
+        Some(&body),
+    )
+    .await?;
+    result["uuid"]
+        .as_str()
+        .map(ToString::to_string)
+        .ok_or_else(|| "AxisNow 没有返回端点 uuid".to_string())
+}
+
+pub async fn certificates(fetcher: &Fetcher, token: &str) -> Result<Vec<JsonValue>, String> {
+    let result = api(
+        fetcher,
+        reqwest::Method::GET,
+        "/certificates?per_page=100",
+        token,
+        None,
+    )
+    .await?;
+    Ok(result.as_array().cloned().unwrap_or_default())
+}
+
+pub async fn apply_certificate(
+    fetcher: &Fetcher,
+    token: &str,
+    scope: &str,
+) -> Result<JsonValue, String> {
+    api(
+        fetcher,
+        reqwest::Method::POST,
+        "/certificates",
+        token,
+        Some(&json!({ "type": "application", "domain": scope })),
+    )
+    .await
+}
+
+pub async fn certificate_detail(
+    fetcher: &Fetcher,
+    token: &str,
+    uuid: &str,
+) -> Result<JsonValue, String> {
+    api(
+        fetcher,
+        reqwest::Method::GET,
+        &format!("/certificates/{uuid}"),
+        token,
+        None,
+    )
+    .await
+}
+
+pub async fn verify_dcv(fetcher: &Fetcher, token: &str, uuid: &str) -> Result<String, String> {
+    let result = api(
+        fetcher,
+        reqwest::Method::POST,
+        &format!("/dcv_delegations/{uuid}/verify"),
+        token,
+        Some(&json!({})),
+    )
+    .await?;
+    Ok(result["status"].as_str().unwrap_or("unknown").to_string())
+}
+
+pub async fn retry_certificate(fetcher: &Fetcher, token: &str, uuid: &str) -> Result<(), String> {
+    api(
+        fetcher,
+        reqwest::Method::POST,
+        &format!("/certificates/{uuid}/retry"),
+        token,
+        Some(&json!({})),
+    )
+    .await?;
+    Ok(())
+}
+
 /// mihomo 的「仅解析节点域名」配置。只写这三个键：`proxy-server-nameserver` 决定
 /// 节点地址用哪台递归解析，`proxy-server-nameserver-policy` 把调度域单独定向，
 /// `enable` 与内核默认值相同，显式写出以免整段被忽略。
@@ -222,6 +470,33 @@ pub fn append_dns(yaml: String, dns: Option<&AxisDns>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wildcard_cert_covers_only_one_level() {
+        let subjects = vec!["1100.loc.cc".to_string(), "*.1100.loc.cc".to_string()];
+        assert!(cert_covers(&subjects, "cfaxn.1100.loc.cc"));
+        assert!(cert_covers(&subjects, "1100.loc.cc"));
+        assert!(cert_covers(&subjects, "CFAXN.1100.loc.cc"));
+        // 泛域名证书不覆盖多级子域，误判会让节点拿到 hostname mismatch
+        assert!(!cert_covers(&subjects, "a.b.1100.loc.cc"));
+        assert!(!cert_covers(&subjects, "evil-1100.loc.cc"));
+        assert!(!cert_covers(&subjects, "other.example.com"));
+        assert!(!cert_covers(&[], "cfaxn.1100.loc.cc"));
+    }
+
+    #[test]
+    fn certificate_scope_walks_up_one_label() {
+        assert_eq!(
+            certificate_scope("cfaxn.1100.loc.cc").as_deref(),
+            Some("1100.loc.cc")
+        );
+        assert_eq!(
+            certificate_scope("a.b.example.com").as_deref(),
+            Some("b.example.com")
+        );
+        assert_eq!(certificate_scope("localhost"), None);
+        assert_eq!(certificate_scope("a.b"), None);
+    }
 
     fn dns() -> AxisDns {
         AxisDns {

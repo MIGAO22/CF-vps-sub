@@ -1,8 +1,9 @@
 use crate::update::UpdateChecker;
 use crate::{
     auth::{Auth, CSRF_COOKIE, LoginGate, append_set_cookie, cookie_value},
-    axisnow,
+    axisnow, cloudflare,
     config::Config,
+    endpoint::{self, Endpoint},
     error::{AppError, AppResult},
     fetch::{Fetcher, decode_text},
     market,
@@ -21,7 +22,7 @@ use axum::{
     routing::{get, post},
 };
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value as JsonValue, json};
 use std::{collections::HashMap, net::SocketAddr, sync::Arc, time::Duration};
 use tower::limit::ConcurrencyLimitLayer;
 use tower_http::timeout::TimeoutLayer;
@@ -37,6 +38,8 @@ pub struct AppState {
     pub axisnow: axisnow::TokenStore,
     pub market: market::MarketStore,
     pub market_cache: Arc<market::MarketCache>,
+    pub cf: cloudflare::CfStore,
+    pub endpoint: endpoint::EndpointStore,
 }
 
 impl AppState {
@@ -47,6 +50,8 @@ impl AppState {
         let rulesets = RuleSets::new(fetcher.clone());
         let axisnow = axisnow::TokenStore::new(config.axisnow_store.clone());
         let market = market::MarketStore::new(config.market_store.clone());
+        let cf = cloudflare::CfStore::new(config.cf_store.clone());
+        let endpoint = endpoint::EndpointStore::new(config.endpoint_store.clone());
         let sources = Sources::new(config.clone(), fetcher.clone(), market.clone());
         Ok(Self {
             sources,
@@ -57,8 +62,15 @@ impl AppState {
             fetcher,
             axisnow,
             market,
+            cf,
+            endpoint,
             market_cache: Arc::new(market::MarketCache::default()),
         })
+    }
+
+    /// 提供商节点该用的 SNI：环境变量优先，其次页面上保存的端点域名。
+    fn provider_sni(&self) -> Option<String> {
+        self.endpoint.sni(self.config.axisnow_sni.as_deref())
     }
 }
 
@@ -77,6 +89,12 @@ pub fn router(state: AppState) -> Router {
         .route("/api/market", get(market_list))
         .route("/api/market-subscribe", post(market_subscribe))
         .route("/api/market-remove", post(market_remove))
+        .route("/api/cf-token", post(save_cf_token))
+        .route("/api/cf-token-remove", post(remove_cf_token))
+        .route("/api/endpoint", post(save_endpoint))
+        .route("/api/endpoint-status", get(endpoint_status))
+        .route("/api/endpoint-setup", post(endpoint_setup))
+        .route("/api/cert-issue", post(cert_issue))
         .route("/test-optimize-api", post(test_optimize_api))
         .route("/test-vps789", post(test_vps789))
         .route("/test-bestproxy", post(test_bestproxy))
@@ -308,7 +326,7 @@ async fn subscription(
             let sources = state.sources.load(&options).await;
             subscription::generate(&options, &sources, state.config.max_nodes).nodes
         };
-        apply_provider_sni(&mut nodes, state.config.axisnow_sni.as_deref());
+        apply_provider_sni(&mut nodes, state.provider_sni().as_deref());
         // 旧格式默认不引用远程规则集；显式开启后由 VPS 抓下来内联，客户端一次请求就拿整体
         let inline_rules = if modern || matches!(options.target, Target::Loon) {
             Vec::new()
@@ -341,7 +359,7 @@ async fn subscription(
     }
     let sources = state.sources.load(&options).await;
     let mut generated = subscription::generate(&options, &sources, state.config.max_nodes);
-    apply_provider_sni(&mut generated.nodes, state.config.axisnow_sni.as_deref());
+    apply_provider_sni(&mut generated.nodes, state.provider_sni().as_deref());
     if generated.truncated {
         tracing::warn!(
             nodes = generated.nodes.len(),
@@ -448,7 +466,7 @@ async fn status(State(state): State<AppState>, headers: HeaderMap) -> AppResult<
             "hosts": state.config.axisnow_hosts,
             "nameserver": state.config.axisnow_nameserver,
             "force": state.config.axisnow_force,
-            "sni": state.config.axisnow_sni,
+            "sni": state.provider_sni(),
             "token_configured": state.axisnow.tail().is_some(),
             "token_tail": state.axisnow.tail(),
             "store": state.config.axisnow_store.display().to_string(),
@@ -457,6 +475,11 @@ async fn status(State(state): State<AppState>, headers: HeaderMap) -> AppResult<
             "providers": state.market.providers(),
             "hosts": state.market.hosts(),
             "group": market::GROUP_NAME,
+        },
+        "endpoint": {
+            "domain": state.endpoint.get().domain,
+            "origin": state.endpoint.get().origin,
+            "cf_tokens": state.cf.list(),
         },
     })))
 }
@@ -673,6 +696,410 @@ async fn market_remove(
     Ok(web::json_response(
         json!({ "ok": true, "removed": removed }),
     ))
+}
+
+#[derive(Debug, Deserialize)]
+struct CfTokenForm {
+    csrf_token: String,
+    label: String,
+    token: String,
+}
+
+/// 保存 Cloudflare 令牌。同一把令牌重复保存只改备注，列表里可以留多把备用。
+async fn save_cf_token(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Form(form): Form<CfTokenForm>,
+) -> AppResult<Response> {
+    require_admin(&state, &headers)?;
+    require_csrf(
+        &state,
+        &headers,
+        &CsrfForm {
+            csrf_token: form.csrf_token,
+        },
+    )?;
+    let entry = state
+        .cf
+        .put(&form.label, &form.token)
+        .map_err(|error| AppError::bad_request(error.to_string()))?;
+    let zones = cloudflare::probe(&state.fetcher, &entry.token)
+        .await
+        .map_err(|error| error.replace("Cloudflare", "令牌"))
+        .ok();
+    Ok(web::json_response(json!({
+        "ok": true,
+        "uuid": entry.uuid,
+        "label": entry.label,
+        "tail": cloudflare::tail_of(&entry.token),
+        "zones": zones.unwrap_or_default(),
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+struct CfRemoveForm {
+    csrf_token: String,
+    uuid: String,
+}
+
+async fn remove_cf_token(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Form(form): Form<CfRemoveForm>,
+) -> AppResult<Response> {
+    require_admin(&state, &headers)?;
+    require_csrf(
+        &state,
+        &headers,
+        &CsrfForm {
+            csrf_token: form.csrf_token,
+        },
+    )?;
+    let removed = state
+        .cf
+        .remove(&form.uuid)
+        .map_err(|error| AppError::internal(error.to_string()))?;
+    Ok(web::json_response(
+        json!({ "ok": true, "removed": removed }),
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+struct EndpointForm {
+    csrf_token: String,
+    domain: String,
+    origin: String,
+}
+
+async fn save_endpoint(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Form(form): Form<EndpointForm>,
+) -> AppResult<Response> {
+    require_admin(&state, &headers)?;
+    require_csrf(
+        &state,
+        &headers,
+        &CsrfForm {
+            csrf_token: form.csrf_token,
+        },
+    )?;
+    let saved = state
+        .endpoint
+        .set(&form.domain, &form.origin)
+        .map_err(|error| AppError::bad_request(error.to_string()))?;
+    Ok(web::json_response(json!({
+        "ok": true,
+        "domain": saved.domain,
+        "origin": saved.origin,
+        "sni_in_use": state.provider_sni(),
+    })))
+}
+
+/// 证书探测。`subject_name` 只列主域名，通配符在 SAN 里而接口不返回 SAN，
+/// 所以按「申请的是上一级 + AxisNow 优先签泛域名」补出 `*.主域`；
+/// 实测签发的证书 SAN 确实是 `1100.loc.cc, *.1100.loc.cc`。
+async fn detect_certificate(fetcher: &Fetcher, token: &str, domain: &str) -> JsonValue {
+    let certs = match axisnow::certificates(fetcher, token).await {
+        Ok(certs) => certs,
+        Err(error) => return json!({ "state": "error", "reason": error }),
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| since.as_secs() as i64)
+        .unwrap_or_default();
+    for cert in certs {
+        let subjects: Vec<String> = cert["subject_name"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|item| item.as_str().map(ToString::to_string))
+            .collect();
+        let mut names = subjects.clone();
+        names.extend(subjects.iter().map(|entry| format!("*.{entry}")));
+        if !axisnow::cert_covers(&names, domain) {
+            continue;
+        }
+        let status = cert["order_status"].as_str().unwrap_or("unknown");
+        let expire = cert["expire_time"].as_i64().unwrap_or_default();
+        if status == "success" && expire > now {
+            return json!({
+                "state": "valid",
+                "uuid": cert["uuid"],
+                "issuer": cert["issuer"]["common_name"],
+                "organization": cert["issuer"]["organization"],
+                "expire": expire,
+                "subjects": subjects,
+            });
+        }
+        return json!({
+            "state": if status == "pending" || status == "inProgress" { "pending" } else { "failed" },
+            "uuid": cert["uuid"],
+            "status": status,
+            "reason": cert["order"]["phases"][0]["error"]["detail"],
+            "subjects": subjects,
+        });
+    }
+    json!({ "state": "none", "scope": axisnow::certificate_scope(domain) })
+}
+
+async fn endpoint_status(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Query(params): axum::extract::Query<HashMap<String, String>>,
+) -> AppResult<Response> {
+    require_admin(&state, &headers)?;
+    let saved = state.endpoint.get();
+    let mut out = json!({
+        "ok": true,
+        "domain": saved.domain,
+        "origin": saved.origin,
+        "sni_in_use": state.provider_sni(),
+        "cf_tokens": state.cf.list(),
+    });
+    // 没填端点域名时不碰远端，免得首页加载被三次外部请求拖住
+    let deep = params.get("deep").is_some_and(|value| value == "1");
+    let Some(token) = state.axisnow.token() else {
+        out["axisnow_token"] = json!(false);
+        return Ok(web::json_response(out));
+    };
+    out["axisnow_token"] = json!(true);
+    if saved.domain.is_empty() || !deep {
+        return Ok(web::json_response(out));
+    }
+    let domain = saved.domain.clone();
+    let verified = match axisnow::find_verification(&state.fetcher, &token, &domain).await {
+        Ok(Some(item)) => item["verification_status"]
+            .as_str()
+            .unwrap_or("unknown")
+            .to_string(),
+        Ok(None) => "missing".to_string(),
+        Err(error) => return Err(AppError::bad_request(error)),
+    };
+    let endpoint_uuid = axisnow::endpoint_uuid(&state.fetcher, &token, &domain)
+        .await
+        .unwrap_or_default();
+    let cert = detect_certificate(&state.fetcher, &token, &domain).await;
+    out["verified"] = json!(verified);
+    out["endpoint_uuid"] = json!(endpoint_uuid);
+    out["cert"] = json!(cert);
+    Ok(web::json_response(out))
+}
+
+#[derive(Debug, Deserialize)]
+struct SetupForm {
+    csrf_token: String,
+    uuid: Option<String>,
+}
+
+/// 第一步：让域名可以回源。补所有权验证 TXT、确认端点域存在，不碰证书。
+async fn endpoint_setup(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Form(form): Form<SetupForm>,
+) -> AppResult<Response> {
+    require_admin(&state, &headers)?;
+    require_csrf(
+        &state,
+        &headers,
+        &CsrfForm {
+            csrf_token: form.csrf_token,
+        },
+    )?;
+    let axis = state
+        .axisnow
+        .token()
+        .ok_or_else(|| AppError::bad_request("先在设置页保存 AxisNow API 密钥"))?;
+    let cf = state
+        .cf
+        .token(form.uuid.as_deref())
+        .ok_or_else(|| AppError::bad_request("先保存一把 Cloudflare 令牌"))?;
+    let Endpoint { domain, origin } = state.endpoint.get();
+    if domain.is_empty() || origin.is_empty() {
+        return Err(AppError::bad_request("先填写端点域名和回源域名"));
+    }
+    let zones = cloudflare::probe(&state.fetcher, &cf)
+        .await
+        .map_err(AppError::bad_request)?;
+    let zone = endpoint::parent_zone(&domain).unwrap_or(domain.as_str());
+    let mut steps = Vec::new();
+
+    let verification = axisnow::find_verification(&state.fetcher, &axis, &domain)
+        .await
+        .map_err(AppError::bad_request)?;
+    let record = match verification {
+        Some(item) if item["verification_status"].as_str() == Some("verified") => {
+            steps.push(json!({ "step": "域名所有权", "state": "已验证" }));
+            None
+        }
+        Some(item) => {
+            steps.push(json!({ "step": "域名所有权", "state": format!("状态 {}", item["verification_status"].as_str().unwrap_or("unknown")) }));
+            Some(item)
+        }
+        None => {
+            let created = axisnow::create_verification(&state.fetcher, &axis, &domain)
+                .await
+                .map_err(AppError::bad_request)?;
+            steps.push(json!({ "step": "域名所有权", "state": "已发起" }));
+            Some(created)
+        }
+    };
+    if let Some(item) = record {
+        let name = item["txt_name"].as_str().unwrap_or("").to_string();
+        let value = item["txt_value"].as_str().unwrap_or("").to_string();
+        if name.is_empty() || value.is_empty() {
+            return Err(AppError::bad_request("AxisNow 没有返回 TXT 验证记录"));
+        }
+        let record_zone = cloudflare::zone_for(&name, &zones).unwrap_or_else(|| zone.to_string());
+        let state_text =
+            cloudflare::ensure_record(&state.fetcher, &cf, &record_zone, "TXT", &name, &value)
+                .await
+                .map_err(AppError::bad_request)?;
+        steps.push(json!({ "step": format!("TXT {name}"), "state": state_text }));
+        let recheck = axisnow::find_verification(&state.fetcher, &axis, &domain)
+            .await
+            .unwrap_or_default();
+        steps.push(json!({
+            "step": "所有权复核",
+            "state": recheck
+                .as_ref()
+                .and_then(|item| item["verification_status"].as_str())
+                .unwrap_or("unknown")
+        }));
+    }
+
+    let existing = axisnow::endpoint_uuid(&state.fetcher, &axis, &domain)
+        .await
+        .map_err(AppError::bad_request)?;
+    match existing {
+        Some(uuid) => steps.push(json!({ "step": "端点域", "state": "已存在", "uuid": uuid })),
+        None => {
+            let uuid = axisnow::create_endpoint(&state.fetcher, &axis, &domain, &origin)
+                .await
+                .map_err(AppError::bad_request)?;
+            steps.push(json!({ "step": "端点域", "state": "已创建", "uuid": uuid }));
+        }
+    }
+    Ok(web::json_response(json!({
+        "ok": true,
+        "zone": zone,
+        "steps": steps,
+        "sni_in_use": state.provider_sni(),
+    })))
+}
+
+/// 第二步：证书。已有可用证书就原样返回，缺记录就补 DCV 再申请，最多等 20 秒。
+async fn cert_issue(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Form(form): Form<SetupForm>,
+) -> AppResult<Response> {
+    require_admin(&state, &headers)?;
+    require_csrf(
+        &state,
+        &headers,
+        &CsrfForm {
+            csrf_token: form.csrf_token,
+        },
+    )?;
+    let axis = state
+        .axisnow
+        .token()
+        .ok_or_else(|| AppError::bad_request("先在设置页保存 AxisNow API 密钥"))?;
+    let cf = state
+        .cf
+        .token(form.uuid.as_deref())
+        .ok_or_else(|| AppError::bad_request("先保存一把 Cloudflare 令牌"))?;
+    let Endpoint { domain, .. } = state.endpoint.get();
+    if domain.is_empty() {
+        return Err(AppError::bad_request("先填写端点域名"));
+    }
+    let mut steps = Vec::new();
+    let found = detect_certificate(&state.fetcher, &axis, &domain).await;
+    if found["state"].as_str() == Some("valid") {
+        return Ok(web::json_response(json!({
+            "ok": true,
+            "state": "valid",
+            "cert": found,
+            "steps": [{ "step": "已有可用证书", "state": "无需申请" }],
+        })));
+    }
+    let scope = found["scope"]
+        .as_str()
+        .map(ToString::to_string)
+        .or_else(|| axisnow::certificate_scope(&domain))
+        .ok_or_else(|| AppError::bad_request("端点域名层级太浅，无法申请泛域名证书"))?;
+    let cert = if found["state"].as_str() == Some("none") {
+        steps.push(json!({ "step": "申请证书", "state": format!("提交 {scope}") }));
+        axisnow::apply_certificate(&state.fetcher, &axis, &scope)
+            .await
+            .map_err(AppError::bad_request)?
+    } else {
+        steps.push(json!({ "step": "沿用进行中的申请", "state": scope.clone() }));
+        axisnow::certificate_detail(
+            &state.fetcher,
+            &axis,
+            found["uuid"].as_str().unwrap_or_default(),
+        )
+        .await
+        .map_err(AppError::bad_request)?
+    };
+    let uuid = cert["uuid"]
+        .as_str()
+        .ok_or_else(|| AppError::bad_request("AxisNow 没有返回证书 uuid"))?
+        .to_string();
+    let dcv = &cert["dcv_delegation"];
+    let dcv_name = dcv["cname"].as_str().unwrap_or("").to_string();
+    let dcv_target = dcv["cname_target"].as_str().unwrap_or("").to_string();
+    if !dcv_name.is_empty() && !dcv_target.is_empty() {
+        let zones = cloudflare::probe(&state.fetcher, &cf)
+            .await
+            .map_err(AppError::bad_request)?;
+        let zone = cloudflare::zone_for(&dcv_name, &zones)
+            .ok_or_else(|| AppError::bad_request(format!("令牌看不到 {dcv_name} 所在的区域")))?;
+        let added =
+            cloudflare::ensure_record(&state.fetcher, &cf, &zone, "CNAME", &dcv_name, &dcv_target)
+                .await
+                .map_err(AppError::bad_request)?;
+        steps.push(json!({ "step": format!("DCV CNAME {dcv_name}"), "state": added }));
+        if let Some(dcv_uuid) = dcv["uuid"].as_str() {
+            let status = axisnow::verify_dcv(&state.fetcher, &axis, dcv_uuid)
+                .await
+                .unwrap_or_else(|error| format!("error: {error}"));
+            steps.push(json!({ "step": "DCV 校验", "state": status }));
+        }
+    } else {
+        steps.push(json!({ "step": "DCV 记录", "state": "接口未返回，可能已在签发中" }));
+    }
+    if found["state"].as_str() == Some("failed") {
+        let _ = axisnow::retry_certificate(&state.fetcher, &axis, &uuid).await;
+        steps.push(json!({ "step": "重试签发", "state": "已触发" }));
+    }
+    // 签发通常十几秒，这里最多等 20 秒，超时就交给页面轮询 /api/endpoint-status?deep=1
+    let mut latest = cert;
+    for _ in 0..8 {
+        latest = axisnow::certificate_detail(&state.fetcher, &axis, &uuid)
+            .await
+            .map_err(AppError::bad_request)?;
+        if latest["order_status"].as_str() == Some("success") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+    let status = latest["order_status"].as_str().unwrap_or("unknown");
+    Ok(web::json_response(json!({
+        "ok": status == "success",
+        "state": status,
+        "cert": {
+            "uuid": uuid,
+            "issuer": latest["issuer"]["common_name"],
+            "organization": latest["issuer"]["organization"],
+            "expire": latest["expire_time"],
+            "subjects": latest["subject_name"],
+        },
+        "steps": steps,
+    })))
 }
 
 async fn test_optimize_api(

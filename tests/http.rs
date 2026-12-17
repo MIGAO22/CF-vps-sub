@@ -55,6 +55,8 @@ fn base_config(password: bool) -> Arc<Config> {
         axisnow_store: std::path::PathBuf::new(),
         market_store: std::path::PathBuf::new(),
         axisnow_sni: None,
+        cf_store: std::path::PathBuf::new(),
+        endpoint_store: std::path::PathBuf::new(),
     })
 }
 
@@ -1045,4 +1047,124 @@ async fn provider_sni_follows_the_link_domain_when_unset() {
         .clone();
     assert_eq!(provider["servername"].as_str(), Some("worker.example.com"));
     let _ = std::fs::remove_file(&store);
+}
+
+#[tokio::test]
+async fn endpoint_store_drives_provider_sni() {
+    let store = market_store("epsni");
+    let endpoint = std::env::temp_dir().join(format!(
+        "cf-vps-sub-endpoint-{}-drive.json",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&endpoint);
+    let mut config = (*base_config(true)).clone();
+    config.market_store = store.clone();
+    config.endpoint_store = endpoint.clone();
+    config.axisnow_nameserver = "223.5.5.5".into();
+    let app = router(AppState::new(Arc::new(config)).unwrap());
+    let link = "/id/sub?domain=worker.example.com&epd=no&ipSources=market&target=clash";
+
+    let provider_sni = |app: Router| async move {
+        let (status, yaml) = fetch(app, link).await;
+        assert_eq!(status, StatusCode::OK);
+        yaml_value(&yaml)["proxies"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .find(|proxy| proxy["server"].as_str() == Some("deepedge-free.alidns-3.com"))
+            .and_then(|proxy| proxy["sni"].as_str())
+            .map(ToString::to_string)
+    };
+    assert_eq!(
+        provider_sni(app.clone()).await.as_deref(),
+        Some("worker.example.com")
+    );
+
+    let (session, csrf) = login(&app).await;
+    let (status, body) = post_form(
+        &app,
+        "/api/endpoint",
+        &session,
+        &csrf,
+        format!("domain=CFaxn.Example.com&origin=worker.example.com&csrf_token={csrf}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "保存端点域名失败: {body}");
+    // 小写化后落盘，提供商节点立刻改用端点域名，无需改环境变量
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["sni_in_use"],
+        "cfaxn.example.com"
+    );
+    assert_eq!(
+        provider_sni(app.clone()).await.as_deref(),
+        Some("cfaxn.example.com")
+    );
+    assert!(
+        std::fs::read_to_string(&endpoint)
+            .unwrap()
+            .contains("cfaxn.example.com")
+    );
+
+    let (status, body) = post_form(
+        &app,
+        "/api/endpoint",
+        &session,
+        &csrf,
+        format!("domain=https://bad&origin=worker.example.com&csrf_token={csrf}"),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "非法端点域名被接受: {body}"
+    );
+
+    let (status, body) = fetch_authed(&app, "/api/endpoint-status?deep=0", &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let value: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(value["domain"], "cfaxn.example.com");
+    assert_eq!(value["sni_in_use"], "cfaxn.example.com");
+    // 不深挖时不发远端请求，也不该编造证书状态
+    assert!(value["cert"].is_null());
+    assert_eq!(value["cf_tokens"].as_array().map(Vec::len), Some(0));
+
+    let _ = std::fs::remove_file(&store);
+    let _ = std::fs::remove_file(&endpoint);
+}
+
+#[tokio::test]
+async fn endpoint_routes_are_guarded() {
+    for uri in [
+        "/api/endpoint",
+        "/api/endpoint-setup",
+        "/api/cert-issue",
+        "/api/cf-token",
+        "/api/cf-token-remove",
+    ] {
+        let mut request = Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from("csrf_token=wrong&domain=a.example.com"))
+            .unwrap();
+        request.extensions_mut().insert(ConnectInfo(
+            "127.0.0.1:12345".parse::<SocketAddr>().unwrap(),
+        ));
+        let response = app(true).oneshot(request).await.unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::NOT_FOUND,
+            "{uri} 未登录却被接受"
+        );
+    }
+    let unauthorized = app(true)
+        .oneshot(
+            Request::builder()
+                .uri("/api/endpoint-status")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unauthorized.status(), StatusCode::NOT_FOUND);
 }

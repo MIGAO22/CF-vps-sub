@@ -153,6 +153,12 @@ Compose 默认将宿主机的 `6699` 映射到容器内的 `3000`，并且只绑
 | GET | `/api/status` | 缓存和限制状态，需密码登录 |
 | POST | `/api/axisnow-token` | 保存或清除 AxisNow API 密钥，需密码登录和 CSRF |
 | POST | `/api/axisnow-test` | 测试 AxisNow 连通性，需密码登录和 CSRF |
+| POST | `/api/endpoint` | 保存提供商回源用的端点域名与回源域名，需密码登录和 CSRF |
+| GET | `/api/endpoint-status` | 读取端点、令牌与证书状态；`?deep=1` 才会去查 AxisNow |
+| POST | `/api/endpoint-setup` | 一键补所有权 TXT 并创建端点域，需要 Cloudflare 令牌 |
+| POST | `/api/cert-issue` | 检测已有证书，缺记录则补 DCV CNAME 并申请签发 |
+| POST | `/api/cf-token` | 保存 Cloudflare API 令牌（同值去重，只回显末 4 位） |
+| POST | `/api/cf-token-remove` | 删除一把 Cloudflare API 令牌 |
 | GET | `/api/market` | 边缘市场列表（含免费流量额度），需密码登录 |
 | POST | `/api/market-subscribe` | 用邀请码订阅某个提供商并记录其调度域，需密码登录和 CSRF |
 | POST | `/api/market-remove` | 取消选择某个提供商，需密码登录和 CSRF |
@@ -237,6 +243,17 @@ CF_SUB_AXISNOW_FORCE=true
 **提供商节点必须配 `CF_SUB_AXISNOW_SNI`，否则连不通。** AxisNow 边缘是按域名选路的七层反向代理：它只在 SNI 命中你租户里注册并验证过的「域」时才回源，收到源站域名会直接 TLS alert 拒绝。所以要在 AxisNow 控制台「端点 › 域」新建一个端点域名（例如 `cfaxn.你的域.com`，**不要**把它绑到 Worker/Pages 上），回源配置填：源地址 = 你的源站域名、回源协议 https、回源 Host = 源站域名（默认是访问域名，必须改，否则边缘 502），再把 `CF_SUB_AXISNOW_SNI` 设成这个端点域名。自己的调度域节点不受影响——它直连 Cloudflare 边缘，继续用链接里的 `domain=`。
 
 **还要给端点域名申请一张公网证书，否则客户端会拒绝握手。** 新加的域默认由 AxisNow 的**租户私有 CA** 签证书（`issuer = Cyber Tenant <uuid> Intermediate CA`），浏览器和 mihomo/Clash Verge/Loon 都不信任它，节点表现为延迟 `0`、`---` 或证书报错——用 `curl -k` 反而测得通，很容易误判。解法是在 AxisNow 申请 Let's Encrypt 证书：`POST /certificates {"type":"application","domain":"你的主域.com"}` 会返回一条 DCV 委托 CNAME（形如 `_xxxxxxxx._acme-challenge.你的主域.com → 你的主域.com.<hash>.dcv.awsdns.io`），把它加到域名 DNS（Cloudflare 托管时代理状态必须选 **DNS only**，并关闭 CNAME 展平），再调 `POST /dcv_delegations/{uuid}/verify`。签发成功后边缘会换成公网 CA（Google Trust Services / LE）证书，**这条 CNAME 要长期保留**，续签不再依赖解析状态。
+
+### 页面上的两步操作（v0.13.0 起）
+
+主页两组各有一个总开关：**启用优选 IP 来源**关掉后订阅里不含任何优选 IP 节点（链接会写 `ipSources=none`，而不是留空——留空会被服务端当成"没传参数"回落到默认来源），关组前的多选组合会存进浏览器，重新打开即恢复；**启用 AxisNow 边缘市场**与 IP 来源里的「AxisNow 提供商」按钮双向同步。
+
+边缘市场区块下面还有端点域名的自助配置：填「端点域名 + 回源域名」、保存一把或多把 Cloudflare API 令牌（只存末 4 位，可点选切换、可删除），然后：
+
+- **配置回源** —— 发起/复用域名所有权验证，把 TXT 记录写进你的 Cloudflare（同名不同值时**报错而不是覆盖**），再创建端点域。已存在的一律跳过，可以反复点。
+- **申请证书** —— 先检测有没有能覆盖该端点域名的有效公网证书；有就原样返回，没有才提交申请、补 DCV CNAME、触发校验并最多等 20 秒，没签完就返回"签发中"，下次打开页面自动刷新状态。
+
+令牌需要 **Zone / DNS / Edit** 权限即可，不需要账户级权限。
 
 > 接第三方边缘意味着用户流量经过提供商的机房，并受其免费额度约束（超额可能被限速或清退）。这是市场的设计用途，但请自行判断是否适合你的业务。
 
