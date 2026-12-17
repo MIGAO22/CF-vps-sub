@@ -825,11 +825,14 @@ async fn save_endpoint(
         .endpoint
         .set(&form.domain, &form.origin)
         .map_err(|error| AppError::bad_request(error.to_string()))?;
+    let hit = state.endpoint.check_for(&form.origin);
     Ok(web::json_response(json!({
         "ok": true,
         "domain": saved.domain,
         "origin": saved.origin,
         "sni_in_use": state.provider_sni(),
+        "origin_check": hit.as_ref().map(|item| item.check.clone()),
+        "origin_check_text": hit.map(|item| item.check_text),
         "sni_source": state
             .endpoint
             .sni_source(state.config.axisnow_sni.as_deref()),

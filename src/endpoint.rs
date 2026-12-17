@@ -152,6 +152,16 @@ impl EndpointStore {
         Some(endpoint)
     }
 
+    /// 某个回源域名上一次的体检结论，用于在保存的那一刻就把已知问题说出来。
+    pub fn check_for(&self, origin: &str) -> Option<OriginMapping> {
+        let origin = origin.trim().to_ascii_lowercase();
+        self.get()
+            .mappings
+            .iter()
+            .find(|item| item.origin == origin && !item.check.is_empty())
+            .cloned()
+    }
+
     /// 当前生效源站上一次的体检结论。
     pub fn last_check(&self) -> Option<OriginMapping> {
         let endpoint = self.get();

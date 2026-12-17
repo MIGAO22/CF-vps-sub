@@ -449,7 +449,8 @@
                 // 保存成功后重新认领这个值，否则切到别的源站时不会被自动替换
                 endpointAuto = domain;
                 endpointNote('已自动保存：提供商节点 SNI = ' + (data.sni_in_use || domain)
-                    + '（来自' + (data.sni_source || '页面') + '）。换服务器后请再点一次「配置回源」。');
+                    + '（来自' + (data.sni_source || '页面') + '）。' + originNote(data)
+                    + '换服务器后请再点一次「配置回源」。');
             } catch (error) {
                 endpointNote('端点自动保存失败：' + error.message);
             }
@@ -606,6 +607,17 @@
             });
         }
 
+        // 保存端点映射时，后端会带上这个回源域名已知的体检结论；已知是错的就必须在这里说
+        function originNote(data) {
+            if (data.origin_check === 'dead') {
+                return '❌ 这个回源域名体检不通过：' + (data.origin_check_text || '') + ' ';
+            }
+            if (data.origin_check === 'live') {
+                return '✅ 这个回源域名体检验证过。 ';
+            }
+            return '';
+        }
+
         function rememberCheck(verify) {
             if (!verify || !verify.level) return;
             const origin = (verify.signals && verify.signals.origin) || '';
@@ -653,7 +665,7 @@
             endpointNote('保存中…');
             try {
                 const data = await postEndpoint('api/endpoint', { domain: domain, origin: origin });
-                endpointNote('已保存。提供商节点会用 ' + (data.sni_in_use || domain) + ' 作为 SNI/Host。');
+                endpointNote('已保存。提供商节点会用 ' + (data.sni_in_use || domain) + ' 作为 SNI/Host。' + originNote(data));
                 loadEndpointPanel(true);
             } catch (error) {
                 endpointNote('保存失败：' + error.message);
