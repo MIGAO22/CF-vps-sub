@@ -273,6 +273,18 @@ pub async fn endpoint_uuid(
     token: &str,
     domain: &str,
 ) -> Result<Option<String>, String> {
+    Ok(endpoint_entity(fetcher, token, domain)
+        .await?
+        .and_then(|item| item["uuid"].as_str().map(ToString::to_string)))
+}
+
+/// 按访问域名取出端点实体本体。换回源时要用它读现有 conf 再整体 PUT 回去，
+/// 只拿 uuid 的话改不动，面板就会把「端点已存在」误当成「回源已经对了」。
+pub async fn endpoint_entity(
+    fetcher: &Fetcher,
+    token: &str,
+    domain: &str,
+) -> Result<Option<JsonValue>, String> {
     let result = api(
         fetcher,
         reqwest::Method::GET,
@@ -285,7 +297,7 @@ pub async fn endpoint_uuid(
         .as_array()
         .cloned()
         .unwrap_or_default()
-        .iter()
+        .into_iter()
         .find(|item| {
             item["conf"]["client_address"]["address"]
                 .as_array()
@@ -293,9 +305,46 @@ pub async fn endpoint_uuid(
                 .unwrap_or_default()
                 .iter()
                 .any(|entry| entry.as_str() == Some(domain))
-        })
-        .and_then(|item| item["uuid"].as_str())
-        .map(ToString::to_string))
+        }))
+}
+
+/// 把已有端点的回源指向换掉，其余字段原样送回。`servers.ip` 这个字段名虽然带 ip，
+/// 实测填域名 AxisNow 也会按域名去连，和创建时保持一致。
+pub async fn set_endpoint_origin(
+    fetcher: &Fetcher,
+    token: &str,
+    entity: &JsonValue,
+    origin: &str,
+) -> Result<(), String> {
+    let uuid = entity["uuid"]
+        .as_str()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "AxisNow 端点缺少 uuid".to_string())?;
+    let conf = &entity["conf"];
+    let body = json!({
+        "type": entity["type"].as_str().unwrap_or("http"),
+        "name": entity["name"].clone(),
+        "description": entity["description"].clone(),
+        "conf": {
+            "client_address": conf["client_address"].clone(),
+            "listen": conf["listen"].clone(),
+            "origin": {
+                "address": { "type": "address", "address": { "servers": [{ "ip": origin }] } },
+                "protocol": conf["origin"]["protocol"].as_str().unwrap_or("https"),
+                "host": origin,
+                "port": conf["origin"]["port"].as_i64().unwrap_or(443)
+            }
+        }
+    });
+    api(
+        fetcher,
+        reqwest::Method::PUT,
+        &format!("/endpoints/entities/{uuid}"),
+        token,
+        Some(&body),
+    )
+    .await?;
+    Ok(())
 }
 
 pub async fn create_endpoint(

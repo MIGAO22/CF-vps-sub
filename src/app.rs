@@ -1080,11 +1080,31 @@ async fn endpoint_setup(
         }));
     }
 
-    let existing = axisnow::endpoint_uuid(&state.fetcher, &axis, &domain)
+    let existing = axisnow::endpoint_entity(&state.fetcher, &axis, &domain)
         .await
         .map_err(AppError::bad_request)?;
     match existing {
-        Some(uuid) => steps.push(json!({ "step": "端点域", "state": "已存在", "uuid": uuid })),
+        Some(entity) => {
+            let uuid = entity["uuid"].as_str().unwrap_or_default().to_string();
+            let current = entity["conf"]["origin"]["host"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            if current == origin {
+                steps.push(json!({ "step": "端点域", "state": format!("回源已是 {origin}"), "uuid": uuid }));
+            } else {
+                // 光报「已存在」是不够的：换服务器时端点还在，回源却仍指着旧机器，
+                // 所有提供商节点会一起不通，而面板显示的是配置成功。
+                axisnow::set_endpoint_origin(&state.fetcher, &axis, &entity, &origin)
+                    .await
+                    .map_err(AppError::bad_request)?;
+                steps.push(json!({
+                    "step": "端点域",
+                    "state": format!("回源已从 {current} 改为 {origin}"),
+                    "uuid": uuid
+                }));
+            }
+        }
         None => {
             let uuid = axisnow::create_endpoint(&state.fetcher, &axis, &domain, &origin)
                 .await
