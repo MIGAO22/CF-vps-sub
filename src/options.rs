@@ -720,11 +720,31 @@ mod tests {
         assert!(!no_axisnow.ip_sources.contains(&IpSource::Axisnow));
         assert!(no_axisnow.ip_sources.contains(&IpSource::Market));
 
-        // 提供商开关不依赖强制附带：force 关掉后 market=yes 照样下发
-        cfg.axisnow_force = false;
-        let only_market = parse("domain=example.com&ipSources=vvhan&market=yes");
+        // 提供商开关不依赖强制附带：force 关掉后 market=yes 照样下发。
+        // 用独立副本，parse 闭包还借用着 cfg。
+        let mut plain = cfg.clone();
+        plain.axisnow_force = false;
+        let only_market = Options::parse_with_market(
+            "domain=example.com&ipSources=vvhan&market=yes",
+            "host".into(),
+            "id".into(),
+            &plain,
+            &market,
+        )
+        .unwrap();
         assert!(!only_market.ip_sources.contains(&IpSource::Axisnow));
         assert!(only_market.ip_sources.contains(&IpSource::Market));
+
+        // 而 force 关掉、也没写 market=yes 时，不该凭空冒出提供商节点
+        let none_forced = Options::parse_with_market(
+            "domain=example.com&ipSources=vvhan",
+            "host".into(),
+            "id".into(),
+            &plain,
+            &market,
+        )
+        .unwrap();
+        assert!(!none_forced.ip_sources.contains(&IpSource::Market));
     }
 
     #[test]
