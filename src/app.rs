@@ -1,5 +1,6 @@
 use crate::update::UpdateChecker;
 use crate::{
+    audit,
     auth::{Auth, CSRF_COOKIE, LoginGate, append_set_cookie, cookie_value},
     axisnow, cloudflare,
     config::Config,
@@ -97,6 +98,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/endpoint", post(save_endpoint))
         .route("/api/endpoint-status", get(endpoint_status))
         .route("/api/origin-check", post(origin_check))
+        .route("/api/link-check", post(link_check))
         .route("/api/endpoint-setup", post(endpoint_setup))
         .route("/api/cert-issue", post(cert_issue))
         .route("/test-optimize-api", post(test_optimize_api))
@@ -967,6 +969,119 @@ async fn origin_check(
     Ok(web::json_response(json!({
         "ok": true,
         "checked": report.to_json(),
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+struct LinkCheckForm {
+    csrf_token: String,
+    link: String,
+}
+
+/// 从整条订阅链接里取出用户标识和查询串。
+fn split_link(link: &str) -> Result<(String, String), AppError> {
+    let at = link
+        .find("/sub?")
+        .ok_or_else(|| AppError::bad_request("要贴完整订阅链接，里面要有 /sub?"))?;
+    let id = link[..at]
+        .rsplit('/')
+        .next()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| AppError::bad_request("链接里找不到用户标识"))?;
+    Ok((id.to_string(), link[at + 5..].to_string()))
+}
+
+/// 链接自检：用**和客户端完全相同的渲染路径**把这条链接生成一遍，再核对结构。
+/// 目的不是再校验一遍语法，而是不再出现「我明明勾了」——勾了但被丢弃的参数、
+/// 空分组、引用了不存在节点的分组、提供商没 SNI、回源指错机器，都在这里当场说破。
+async fn link_check(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Form(form): Form<LinkCheckForm>,
+) -> AppResult<Response> {
+    require_admin(&state, &headers)?;
+    require_csrf(
+        &state,
+        &headers,
+        &CsrfForm {
+            csrf_token: form.csrf_token,
+        },
+    )?;
+    let (id, query) = split_link(&form.link)?;
+    let expanded = expand_obfuscated_query(&query)?;
+    let pairs: HashMap<String, String> = url::form_urlencoded::parse(expanded.as_bytes())
+        .into_owned()
+        .collect();
+    let target = pairs
+        .get("target")
+        .cloned()
+        .unwrap_or_else(|| "v2ray".to_string());
+    let saved = state.endpoint.get();
+    let last = state.endpoint.last_check();
+    let facts = audit::Facts {
+        market_providers: state.market.hosts().len(),
+        endpoint_domain: state.provider_sni().unwrap_or_default(),
+        sni_source: state
+            .endpoint
+            .sni_source(state.config.axisnow_sni.as_deref())
+            .to_string(),
+        origin_matches_home: pairs
+            .get("domain")
+            .is_none_or(|domain| domain.eq_ignore_ascii_case(&saved.origin)),
+        origin_check: last.clone().map(|item| item.check).unwrap_or_default(),
+        origin_check_text: last.map(|item| item.check_text).unwrap_or_default(),
+    };
+    let body = match subscription(
+        State(state.clone()),
+        Path(id.clone()),
+        Uri::try_from(format!("/{id}/sub?{expanded}"))
+            .map_err(|_| AppError::bad_request("链接无效"))?,
+        headers.clone(),
+    )
+    .await
+    {
+        Ok(response) => {
+            let bytes = axum::body::to_bytes(response.into_body(), state.config.max_response_bytes)
+                .await
+                .map_err(|error| AppError::bad_request(error.to_string()))?;
+            decode_text(&bytes)
+        }
+        Err(error) => {
+            let mut findings = vec![audit::Finding {
+                severity: "bad".to_string(),
+                text: format!("这条链接服务端直接生成失败：{}", error.message()),
+            }];
+            findings.extend(audit::run(
+                &serde_json::to_value(&pairs).unwrap_or_else(|_| serde_json::json!({})),
+                &id,
+                &facts,
+                "",
+                &target,
+            ));
+            return Ok(web::json_response(json!({
+                "ok": true,
+                "findings": findings.iter().map(audit::Finding::to_json).collect::<Vec<_>>(),
+            })));
+        }
+    };
+    let mut findings = audit::run(
+        &serde_json::to_value(&pairs).unwrap_or_else(|_| serde_json::json!({})),
+        &id,
+        &facts,
+        &body,
+        &target,
+    );
+    if body.len() > 1_500_000 {
+        findings.push(audit::Finding::warn(format!(
+            "订阅体积 {} KB，部分客户端对超大配置会加载失败。",
+            body.len() / 1024
+        )));
+    }
+    Ok(web::json_response(json!({
+        "ok": true,
+        "target": target,
+        "bytes": body.len(),
+        "findings": findings.iter().map(audit::Finding::to_json).collect::<Vec<_>>(),
     })))
 }
 

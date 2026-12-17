@@ -1167,6 +1167,41 @@ async fn origin_check_needs_an_admin_session() {
     );
 }
 
+/// 自检要能替用户发现「勾了但等于没勾」，这里挑一条什么都没开的链接。
+#[tokio::test]
+async fn link_check_calls_out_a_link_that_can_never_work() {
+    let mut config = (*base_config(true)).clone();
+    config.endpoint_store = std::path::PathBuf::new();
+    let app = router(AppState::new(Arc::new(config)).unwrap());
+    let (session, csrf) = login(&app).await;
+    let (status, body) = post_form(
+        &app,
+        "/api/link-check",
+        &session,
+        &csrf,
+        "link=http%3A%2F%2Fsub.example.com%3A3000%2Fuser1%2Fsub%3Fdomain%3Da.example.com%26ipSources%3Dnone%26domainSources%3Dnone%26market%3Dno&csrf_token="
+            .to_string()
+            + &csrf,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "自检请求本身失败: {body}");
+    let value: Value = serde_json::from_str(&body).unwrap();
+    let findings = value["findings"].as_array().cloned().unwrap_or_default();
+    assert!(!findings.is_empty(), "一条空链接至少要给结论: {body}");
+    assert!(
+        findings.iter().any(|item| {
+            item["severity"].as_str() == Some("bad")
+                && (item["text"].as_str().unwrap_or_default().contains("协议")
+                    || item["text"].as_str().unwrap_or_default().contains("空的")
+                    || item["text"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .contains("生成失败"))
+        }),
+        "要把「这条链接拿不到节点」判成硬问题: {body}"
+    );
+}
+
 #[tokio::test]
 async fn endpoint_routes_are_guarded() {
     // Form 提取器跑在 require_admin 之前，所以每条路由都得带上自己全部的必填字段，
@@ -1183,6 +1218,10 @@ async fn endpoint_routes_are_guarded() {
         (
             "/api/origin-check",
             "domain=a.example.com&path=%2Fv2ray&csrf_token=wrong",
+        ),
+        (
+            "/api/link-check",
+            "link=https%3A%2F%2Fx.example.com%2Fsub%3Fdomain%3Da.example.com&csrf_token=wrong",
         ),
         ("/api/cert-issue", "csrf_token=wrong"),
         ("/api/cf-token", "token=cfut_dummy&label=&csrf_token=wrong"),

@@ -48,6 +48,11 @@ impl AppError {
             cause: None,
         }
     }
+
+    /// 链接自检要把「这条链接生成失败」当成一条检查结论呈现，而不是让自检请求一起失败。
+    pub fn message(&self) -> &str {
+        &self.message
+    }
 }
 
 impl IntoResponse for AppError {

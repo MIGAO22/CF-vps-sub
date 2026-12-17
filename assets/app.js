@@ -560,6 +560,52 @@
             return ' 回源体检：' + verify.mark + ' ' + verify.summary;
         }
 
+        let linkTimer = null;
+        let linkChecked = '';
+
+        // 每次生成链接都自动跑一遍：服务端用和客户端完全相同的路径把这条链接渲染出来再核对，
+        // 勾了却被丢掉的参数、空分组、指不到节点的分组、提供商没有 SNI 都会当场列出来。
+        function scheduleLinkCheck(link) {
+            if (!link || linkChecked === link) return;
+            clearTimeout(linkTimer);
+            paintLinkCheck([{ severity: 'info', mark: '⏳', text: '正在按客户端的方式生成这条链接并自检…' }], null);
+            linkTimer = setTimeout(function () { runLinkCheck(link); }, 250);
+        }
+
+        async function runLinkCheck(link) {
+            try {
+                const data = await postEndpoint('api/link-check', { link: link });
+                linkChecked = link;
+                paintLinkCheck(data.findings || [], data.bytes);
+            } catch (error) {
+                paintLinkCheck([{ severity: 'warn', mark: '⚠️', text: '自检没做成：' + error.message }], null);
+            }
+        }
+
+        function paintLinkCheck(findings, bytes) {
+            const box = document.getElementById('linkCheck');
+            if (!box) return;
+            const list = findings || [];
+            const bad = list.filter(function (item) { return item.severity === 'bad'; });
+            const warn = list.filter(function (item) { return item.severity === 'warn'; });
+            box.style.display = 'block';
+            box.classList.toggle('bad', bad.length > 0);
+            box.classList.toggle('warn', !bad.length && warn.length > 0);
+            box.textContent = '';
+            const head = document.createElement('div');
+            const size = typeof bytes === 'number' ? '（订阅 ' + Math.round(bytes / 1024) + ' KB）' : '';
+            head.textContent = bad.length
+                ? '❌ 自检发现 ' + bad.length + ' 处会让节点不通的问题' + size
+                : (warn.length ? '⚠️ 自检通过，但有 ' + warn.length + ' 处和你的预期可能不符' + size
+                    : '✅ 自检通过' + size);
+            box.appendChild(head);
+            list.forEach(function (item) {
+                const line = document.createElement('div');
+                line.textContent = item.mark + ' ' + item.text;
+                box.appendChild(line);
+            });
+        }
+
         function rememberCheck(verify) {
             if (!verify || !verify.level) return;
             const origin = (verify.signals && verify.signals.origin) || '';
@@ -1978,6 +2024,7 @@
         }
     // ====== 二维码显示和复制链接功能 ======
     function showQrCodeAndButton(url) {
+        scheduleLinkCheck(url);
         // 显示二维码容器
         const qrContainer = document.getElementById('qrCodeContainer');
         const qrDiv = document.getElementById('qrCode');
