@@ -206,20 +206,36 @@ pub fn judge(
         return (Level::Live, text);
     }
     if target.status == 404 {
-        if extra.points_to_panel() {
+        let root_is_site = root.web_page
+            || matches!(root.status, 301 | 302 | 303 | 307 | 308)
+            || (root.status == 200 && root.body_len > 0);
+        // 只有源站的**网页**错误页透出来才算反证：那说明这个主机名的回源落在网站上。
+        // 经 Cloudflare 时错误页正文常被吞掉（实测 146 字节的 nginx 页变成 0 字节），
+        // 所以拿不到指纹时宁可不判死。
+        if target.web_page && (control.web_page || root_is_site) {
             return (
                 Level::Dead,
                 format!(
-                    "回源 {origin} 的解析记录指向 {}，正是运行本面板的这台机器，而它把 {path} 回成了 404。\
-                     除非代理确实装在这台上，否则首页域名要改成代理服务器那个域名。{}",
+                    "回源 {origin} 对 {path} 回的是网页 404（根路径 HTTP {}），这台机器上没有把你的路径交给代理。{}",
+                    root.status,
+                    extra.alternatives_hint()
+                ),
+            );
+        }
+        if extra.points_to_panel() {
+            // 免费套餐也能用 Origin Rules 按主机名把回源重写到代理端口，
+            // 这时「记录指向跑面板的机器」是正当配置，不能当反证。
+            return (
+                Level::Unknown,
+                format!(
+                    "回源 {origin} 的解析记录指向 {}，正是运行本面板的这台机器（订阅路径回 404，无网页指纹）。\
+                     若你在 Cloudflare 的 Origin Rules 里把这个主机名重定向到代理端口，这是正常配置；\
+                     没配的话提供商节点会整组不通。{}",
                     extra.record_label(),
                     extra.alternatives_hint()
                 ),
             );
         }
-        let root_is_site = root.web_page
-            || matches!(root.status, 301 | 302 | 303 | 307 | 308)
-            || (root.status == 200 && root.body_len > 0);
         if root_is_site {
             return (
                 Level::Dead,
@@ -476,19 +492,32 @@ mod tests {
     }
 
     #[test]
-    fn flags_the_origin_that_is_the_panel_machine_itself() {
-        // 这次事故的原样：路径 404、根路径 302、解析记录指向运行面板的机器。
+    fn the_panel_box_alone_is_not_evidence_of_a_dead_origin() {
+        // 被证伪的旧结论：记录指向跑面板的机器也可能是正当配置——Cloudflare 的
+        // Origin Rules 能按主机名把回源重写到代理端口，免费套餐就支持。
+        let (level, text) = judge(
+            &bare(404),
+            &bare(404),
+            &bare(404),
+            &extra(Some("198.51.100.7"), &["198.51.100.7"]),
+        );
+        assert_eq!(level, Level::Unknown, "同机不能单独判死: {text}");
+        assert!(
+            text.contains("Origin Rules"),
+            "要提示可能是转发配置: {text}"
+        );
+    }
+
+    #[test]
+    fn a_web_page_leaking_through_still_counts_as_dead() {
+        // 源站的网页错误页透出来，说明这个主机名的回源落在网站上而不是代理端口
         let (level, text) = judge(
             &web(404),
             &web(404),
             &web(302),
             &extra(Some("198.51.100.7"), &["198.51.100.7"]),
         );
-        assert_eq!(level, Level::Dead);
-        assert!(
-            text.contains("运行本面板"),
-            "结论要指出是同一台机器: {text}"
-        );
+        assert_eq!(level, Level::Dead, "有网页指纹就是反证: {text}");
         assert!(
             text.contains("hkcfxp.example.com"),
             "要给出可换的候选: {text}"
@@ -498,7 +527,7 @@ mod tests {
     #[test]
     fn a_website_root_with_a_missing_path_is_dead() {
         let other = extra(Some("203.0.113.1"), &["198.51.100.7"]);
-        let (level, text) = judge(&web(404), &web(404), &web(200), &other);
+        let (level, text) = judge(&bare(404), &bare(404), &web(200), &other);
         assert_eq!(level, Level::Dead);
         assert!(
             text.contains("根路径是一个网站"),
