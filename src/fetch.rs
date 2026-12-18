@@ -233,11 +233,20 @@ impl Fetcher {
                 "固定地址探测只允许同主机名的 https".into(),
             ));
         }
-        let response = self
-            .client
+        // reqwest 只在 ClientBuilder 上提供地址固定，RequestBuilder 没有，
+        // 所以每次探测单独建一个客户端。探测量很小（每个边缘最多三条记录），
+        // 不复用连接池的代价可以接受。
+        let client = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(self.timeout)
+            .user_agent(USER_AGENT)
+            .no_proxy()
+            .resolve_to_addrs(host, &[SocketAddr::new(ip, port)])
+            .build()
+            .map_err(FetchError::Request)?;
+        let response = client
             .get(url)
             .timeout(self.timeout)
-            .resolve(host, vec![SocketAddr::new(ip, port)])
             .send()
             .await
             .map_err(FetchError::Request)?;
