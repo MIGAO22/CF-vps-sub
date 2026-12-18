@@ -1223,6 +1223,7 @@ async fn endpoint_routes_are_guarded() {
             "/api/link-check",
             "link=https%3A%2F%2Fx.example.com%2Fsub%3Fdomain%3Da.example.com&csrf_token=wrong",
         ),
+        ("/api/market-verify", "csrf_token=wrong"),
         ("/api/cert-issue", "csrf_token=wrong"),
         ("/api/cf-token", "token=cfut_dummy&label=&csrf_token=wrong"),
         ("/api/cf-token-remove", "uuid=nope&csrf_token=wrong"),

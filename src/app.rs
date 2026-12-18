@@ -41,6 +41,7 @@ pub struct AppState {
     pub market: market::MarketStore,
     pub market_cache: Arc<market::MarketCache>,
     pub ping: Arc<market::PingCache>,
+    pub edge: Arc<market::EdgeCache>,
     pub cf: cloudflare::CfStore,
     pub endpoint: endpoint::EndpointStore,
 }
@@ -69,6 +70,7 @@ impl AppState {
             endpoint,
             market_cache: Arc::new(market::MarketCache::default()),
             ping: Arc::new(market::PingCache::default()),
+            edge: Arc::new(market::EdgeCache::default()),
         })
     }
 
@@ -91,6 +93,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/axisnow-token", post(save_axisnow_token))
         .route("/api/axisnow-test", post(test_axisnow_token))
         .route("/api/market", get(market_list))
+        .route("/api/market-verify", post(market_verify))
         .route("/api/market-subscribe", post(market_subscribe))
         .route("/api/market-remove", post(market_remove))
         .route("/api/cf-token", post(save_cf_token))
@@ -592,6 +595,8 @@ async fn market_list(State(state): State<AppState>, headers: HeaderMap) -> AppRe
     require_admin(&state, &headers)?;
     let listings = state.market_cache.list(&state.fetcher).await?;
     let saved = state.market.providers();
+    // 边缘是否可用取决于它认不认这个端点域名，所以探测键必须跟着 SNI 走
+    let sni = state.provider_sni().unwrap_or_default();
     let items: Vec<serde_json::Value> = listings
         .iter()
         .map(|listing| {
@@ -622,6 +627,23 @@ async fn market_list(State(state): State<AppState>, headers: HeaderMap) -> AppRe
                     state.ping.peek(&host)
                 },
                 "latency_known": !host.is_empty() && state.ping.known(&host),
+                // 真握手结论：reachable 才说明这个边缘认你的端点域名
+                "edge": if host.is_empty() || sni.is_empty() {
+                    None
+                } else {
+                    state
+                        .edge
+                        .peek(&market::edge_key(&host, &sni))
+                        .map(|item| item.as_str().to_string())
+                },
+                "edge_label": state
+                    .edge
+                    .peek(&market::edge_key(&host, &sni))
+                    .map(|item| item.label().to_string())
+                    .unwrap_or_default(),
+                "edge_known": !host.is_empty() && !sni.is_empty()
+                    && state.edge.known(&market::edge_key(&host, &sni)),
+                "endpoint": sni.as_str(),
             })
         })
         .collect();
@@ -634,19 +656,99 @@ async fn market_list(State(state): State<AppState>, headers: HeaderMap) -> AppRe
         else {
             continue;
         };
-        if host.is_empty() || !state.ping.stale(&host) {
+        if host.is_empty() {
             continue;
         }
-        let cache = state.ping.clone();
-        tokio::spawn(async move {
-            let ms = market::ping_rtt(&host).await;
-            cache.store(&host, ms);
-        });
+        if state.ping.stale(&host) {
+            let cache = state.ping.clone();
+            let target = host.clone();
+            tokio::spawn(async move {
+                let ms = market::ping_rtt(&target).await;
+                cache.store(&target, ms);
+            });
+        }
+        if !sni.is_empty() && state.edge.stale(&market::edge_key(&host, &sni)) {
+            let cache = state.edge.clone();
+            let fetcher = state.fetcher.clone();
+            let key = market::edge_key(&host, &sni);
+            let target = host.clone();
+            let endpoint = sni.clone();
+            tokio::spawn(async move {
+                let verdict = market::verify_edge(&fetcher, &target, &endpoint).await;
+                cache.store(&key, verdict);
+            });
+        }
     }
     Ok(web::json_response(json!({
         "ok": true,
         "items": items,
         "group": market::GROUP_NAME,
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+struct MarketVerifyForm {
+    csrf_token: String,
+}
+
+/// 立刻重测所有已选提供商的边缘握手。列表里显示的是缓存值，
+/// 换了端点域名或刚配好证书时需要一个能当场拿到新结论的入口。
+async fn market_verify(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Form(form): Form<MarketVerifyForm>,
+) -> AppResult<Response> {
+    require_admin(&state, &headers)?;
+    require_csrf(
+        &state,
+        &headers,
+        &CsrfForm {
+            csrf_token: form.csrf_token,
+        },
+    )?;
+    let sni = state
+        .provider_sni()
+        .ok_or_else(|| AppError::bad_request("先保存端点域名，否则没有可测的 SNI"))?;
+    let hosts: Vec<String> = state
+        .market
+        .hosts()
+        .into_iter()
+        .filter(|host| !host.is_empty())
+        .collect();
+    if hosts.is_empty() {
+        return Err(AppError::bad_request("边缘市场里还没有已选的提供商"));
+    }
+    let checks = hosts.iter().map(|host| {
+        let fetcher = state.fetcher.clone();
+        let host = host.clone();
+        let endpoint = sni.clone();
+        async move {
+            let verdict = market::verify_edge(&fetcher, &host, &endpoint).await;
+            (host, verdict)
+        }
+    });
+    let results = futures_util::future::join_all(checks).await;
+    let items: Vec<serde_json::Value> = results
+        .into_iter()
+        .map(|(host, verdict)| {
+            state.edge.store(&market::edge_key(&host, &sni), verdict);
+            json!({
+                "host": host,
+                "edge": verdict.as_str(),
+                "label": verdict.label(),
+            })
+        })
+        .collect();
+    let usable = items
+        .iter()
+        .filter(|item| item["edge"].as_str() == Some("reachable"))
+        .count();
+    Ok(web::json_response(json!({
+        "ok": true,
+        "sni": sni,
+        "usable": usable,
+        "total": items.len(),
+        "items": items,
     })))
 }
 

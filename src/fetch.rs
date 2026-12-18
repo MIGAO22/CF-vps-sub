@@ -8,7 +8,7 @@ use reqwest::{
 use serde::de::DeserializeOwned;
 use std::{
     error::Error as StdError,
-    net::{IpAddr, Ipv4Addr, Ipv6Addr},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::{Arc, LazyLock},
     time::Duration,
 };
@@ -213,6 +213,42 @@ impl Fetcher {
             });
         }
         Err(FetchError::TooManyRedirects)
+    }
+
+    /// 把域名固定到指定 IP 发起一次 HTTPS 请求，用来验证「这台边缘对这个 SNI 到底
+    /// 提不提得出可信证书」。`resolve` 会绕过 PublicDns 的私网拦截，所以这里自己再挡一遍。
+    pub async fn get_pinned(
+        &self,
+        url: &str,
+        host: &str,
+        ip: IpAddr,
+        port: u16,
+    ) -> Result<FetchResponse, FetchError> {
+        if !is_public(ip) {
+            return Err(FetchError::PrivateAddress);
+        }
+        let parsed = Url::parse(url).map_err(|_| FetchError::InvalidUrl("无法解析".into()))?;
+        if parsed.scheme() != "https" || parsed.host_str() != Some(host) {
+            return Err(FetchError::InvalidUrl(
+                "固定地址探测只允许同主机名的 https".into(),
+            ));
+        }
+        let response = self
+            .client
+            .get(url)
+            .timeout(self.timeout)
+            .resolve(host, vec![SocketAddr::new(ip, port)])
+            .send()
+            .await
+            .map_err(FetchError::Request)?;
+        let status = response.status();
+        let headers = response.headers().clone();
+        let bytes = response.bytes().await.map_err(FetchError::Request)?;
+        Ok(FetchResponse {
+            status,
+            headers,
+            bytes: bytes[..bytes.len().min(self.max_bytes)].to_vec(),
+        })
     }
 
     pub async fn success_text(&self, url: &str) -> Result<String, FetchError> {

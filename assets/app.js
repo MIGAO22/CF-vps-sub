@@ -359,6 +359,15 @@
                 } else {
                     marketPingRetried = false;
                 }
+                // 边缘真握手是后台跑的，第一次进页面时多半还没结果
+                if (items.some(function (item) { return item.endpoint && item.selected && !item.edge_known; })) {
+                    if (!marketEdgeRetried) {
+                        marketEdgeRetried = true;
+                        setTimeout(function () { loadMarket(); }, 6000);
+                    }
+                } else {
+                    marketEdgeRetried = false;
+                }
                 box.innerHTML = '';
                 items.forEach(function (item) {
                     const button = document.createElement('button');
@@ -369,16 +378,32 @@
                     const ping = item.latency_ms
                         ? (item.latency_ms + 'ms')
                         : (item.latency_known ? '不可测' : '测速中');
-                    button.textContent = item.name + ' · ' + item.quota + ' · ' + ping;
+                    // 边缘列是真握手结果：私有CA 的线路客户端一律连不上，光看延迟看不出来
+                    const edge = !item.endpoint
+                        ? '未配端点域名'
+                        : (item.edge ? item.edge_label : '待测');
+                    button.textContent = item.name + ' · ' + item.quota + ' · ' + ping + ' · ' + edge;
                     button.title = (item.title || '') + '\n' + String(item.description || '').slice(0, 200)
                         + '\n订阅人数 ' + item.subscribed_count + '\n调度域 ' + (item.domains || []).join('，')
-                        + '\n延迟为服务器到该边缘的 ICMP 平均 RTT，不代表你本地到边缘的延迟';
+                        + '\n延迟为服务器到该边缘的 ICMP 平均 RTT，不代表你本地到边缘的延迟'
+                        + '\n边缘为真握手结果：用端点域名 ' + (item.endpoint || '未设置')
+                        + ' 连接该边缘并校验证书链（不跳过验证）';
                     box.appendChild(button);
                 });
                 if (status) {
-                    const chosen = items.filter(function (item) { return item.selected; }).length;
-                    status.textContent = chosen
-                        ? ('已选 ' + chosen + ' 个提供商，订阅文件里会生成「' + data.group + '」分组。')
+                    const chosen = items.filter(function (item) { return item.selected; });
+                    const counted = chosen.filter(function (item) { return item.edge; });
+                    const good = counted.filter(function (item) { return item.edge === 'reachable'; }).length;
+                    const bad = counted.filter(function (item) { return item.edge === 'private-ca'; }).length;
+                    const dead = counted.filter(function (item) { return item.edge === 'unreachable'; }).length;
+                    let tail = '';
+                    if (counted.length) {
+                        tail = ' 边缘实测：可用 ' + good + '，私有CA ' + bad + '，不通 ' + dead + '。';
+                        if (bad) tail += ' 私有CA 的线路客户端会全部连不上，先点「申请证书」。';
+                        if (dead) tail += ' 不通的多为该提供商没给你的端点域名开线路，取消选择即可。';
+                    }
+                    status.textContent = chosen.length
+                        ? ('已选 ' + chosen.length + ' 个提供商，订阅文件里会生成「' + data.group + '」分组。' + tail)
                         : ('共 ' + items.length + ' 个提供商，当前未选择。');
                 }
             } catch (error) {
@@ -471,6 +496,30 @@
 
         let cfPicked = '';
         let marketPingRetried = false;
+        let marketEdgeRetried = false;
+
+        async function verifyMarketEdges() {
+            const btn = document.getElementById('marketVerifyBtn');
+            const status = document.getElementById('marketStatus');
+            if (btn) btn.disabled = true;
+            if (status) status.textContent = '正在用端点域名对每个提供商边缘做真握手（校验证书链，不跳过验证）…';
+            try {
+                const data = await postEndpoint('api/market-verify', {});
+                const lines = (data.items || []).map(function (item) {
+                    return item.label + ' ' + item.host;
+                });
+                if (status) {
+                    status.textContent = '边缘实测（SNI ' + data.sni + '）：可用 ' + data.usable
+                        + ' / ' + data.total + ' —— ' + lines.join('；');
+                }
+            } catch (error) {
+                if (status) status.textContent = '边缘实测失败：' + error.message;
+            } finally {
+                if (btn) btn.disabled = false;
+                marketEdgeRetried = true;
+                loadMarket();
+            }
+        }
         // origin -> 最近一次回源体检结论，来源是后端映射表和本页探测
         let endpointChecks = {};
         let originTimer = null;

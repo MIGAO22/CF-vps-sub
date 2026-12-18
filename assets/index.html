@@ -101,6 +101,9 @@
                     </div>
                     <div class="form-group" id="marketGroup">
                         <label>AxisNow 边缘市场（点一下即订阅或取消，订阅后单独成组）</label>
+                        <div class="settings-actions">
+                            <button type="button" class="client-btn" id="marketVerifyBtn" data-action="verifyMarketEdges">实测边缘</button>
+                        </div>
                         <div class="source-grid" id="marketOptions"></div>
                         <div class="status-box" id="marketStatus">正在读取边缘市场…</div>
                         <p class="settings-help">按钮上依次是免费额度与延迟。延迟是**服务器到该边缘的 ICMP ping 平均 RTT**，每 10 分钟重测一次，不代表你本地到边缘的延迟，也不含边缘回源到你的服务器那一段；AxisNow 自己的大陆拨测值目前全为 0，所以只能服务端测。被选中的提供商会汇总进订阅文件里的「AxisNow提供商」分组，只含这些线路，可在客户端整组手动切换。流量经过第三方边缘，受其免费额度约束，且边缘能看到你访问的目标域名。</p>

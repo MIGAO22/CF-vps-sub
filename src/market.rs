@@ -6,6 +6,7 @@ use serde_json::{Value as JsonValue, json};
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -364,6 +365,190 @@ pub fn quota_label(listing: &Listing) -> String {
         Some(mb) if mb >= 1024 * 1024 => format!("{} TB/月", mb as f64 / 1024.0 / 1024.0),
         Some(mb) if mb >= 1024 => format!("{} GB/月", mb / 1024),
         Some(mb) => format!("{} MB/月", mb),
+    }
+}
+
+/// 提供商边缘的实测结论。共享的免费边缘经常「域名解析得到、TCP 也连上，但对这个端点
+/// 域名提交的是租户私有 CA 签的证书」，客户端一律拒绝，节点显示 0/不通。
+/// 只有拿端点域名做一次**校验证书链**的真握手才分得清，`-k` 探测会全部显示正常。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edge {
+    /// 握手完成且证书可信，边缘认这个端点域名
+    Reachable,
+    /// 连上了但证书链不可信：私有 CA、自签或压根没配
+    PrivateCa,
+    /// 端口不通、超时、TLS 之外的问题
+    Unreachable,
+}
+
+impl Edge {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Reachable => "reachable",
+            Self::PrivateCa => "private-ca",
+            Self::Unreachable => "unreachable",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Reachable => "✅ 可用",
+            Self::PrivateCa => "⚠️ 私有CA",
+            Self::Unreachable => "❌ 不通",
+        }
+    }
+}
+
+/// 按握手结果分类。`status` 非 0 说明 TLS 已经建立（reqwest 只在证书校验通过后才会有响应），
+/// 因此证书类错误只能来自 `error` 文本。
+pub fn classify(status: u16, error: &str) -> Edge {
+    if status != 0 {
+        return Edge::Reachable;
+    }
+    let text = error.to_ascii_lowercase();
+    const CERT_MARKERS: [&str; 7] = [
+        "certificate",
+        "cert",
+        "unknown issuer",
+        "handshake",
+        "alert",
+        "verify",
+        "rustls",
+    ];
+    if CERT_MARKERS.iter().any(|marker| text.contains(marker)) {
+        return Edge::PrivateCa;
+    }
+    Edge::Unreachable
+}
+
+#[derive(Debug, Clone, Copy)]
+struct EdgeEntry {
+    at: Instant,
+    edge: Edge,
+}
+
+const EDGE_TTL: Duration = Duration::from_secs(900);
+
+#[derive(Debug, Default)]
+pub struct EdgeCache {
+    inner: Mutex<HashMap<String, EdgeEntry>>,
+}
+
+impl EdgeCache {
+    pub fn peek(&self, key: &str) -> Option<Edge> {
+        let guard = self.inner.lock().unwrap_or_else(|error| error.into_inner());
+        guard
+            .get(key)
+            .filter(|entry| entry.at.elapsed() < EDGE_TTL)
+            .map(|entry| entry.edge)
+    }
+
+    pub fn known(&self, key: &str) -> bool {
+        let guard = self.inner.lock().unwrap_or_else(|error| error.into_inner());
+        guard
+            .get(key)
+            .is_some_and(|entry| entry.at.elapsed() < EDGE_TTL)
+    }
+
+    pub fn stale(&self, key: &str) -> bool {
+        let guard = self.inner.lock().unwrap_or_else(|error| error.into_inner());
+        match guard.get(key) {
+            Some(entry) => entry.at.elapsed() >= EDGE_TTL,
+            None => true,
+        }
+    }
+
+    pub fn store(&self, key: &str, edge: Edge) {
+        self.inner
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(
+                key.to_string(),
+                EdgeEntry {
+                    at: Instant::now(),
+                    edge,
+                },
+            );
+    }
+}
+
+/// 探测键把边缘域名和端点域名绑在一起：换端点域名等于换了一次 SNI，旧结论不能复用。
+pub fn edge_key(host: &str, sni: &str) -> String {
+    format!("{host}|{sni}")
+}
+
+/// 用端点域名作 SNI，固定连到边缘的某个地址做真握手。
+/// 一个边缘域名常有多条 A 记录且分处不同国家，逐条试到有一条能用才算可用。
+pub async fn verify_edge(fetcher: &Fetcher, host: &str, sni: &str) -> Edge {
+    let Ok(addresses) = tokio::net::lookup_host((host, 443)).await else {
+        return Edge::Unreachable;
+    };
+    let mut ips: Vec<IpAddr> = addresses.map(|entry| entry.ip()).collect();
+    ips.sort();
+    ips.dedup();
+    let mut best = Edge::Unreachable;
+    for ip in ips.into_iter().take(3) {
+        let outcome = fetcher
+            .get_pinned(&format!("https://{sni}/"), sni, ip, 443)
+            .await;
+        let verdict = match outcome {
+            Ok(response) => classify(response.status.as_u16(), ""),
+            Err(error) => classify(0, &error.to_string()),
+        };
+        match verdict {
+            Edge::Reachable => return Edge::Reachable,
+            Edge::PrivateCa => best = Edge::PrivateCa,
+            Edge::Unreachable => {}
+        }
+    }
+    best
+}
+
+#[cfg(test)]
+mod edge_tests {
+    use super::*;
+
+    #[test]
+    fn a_completed_handshake_is_reachable() {
+        // reqwest 只有在证书链校验通过后才拿得到状态码，404 也算边缘认这个 SNI
+        assert_eq!(classify(404, ""), Edge::Reachable);
+        assert_eq!(classify(200, ""), Edge::Reachable);
+    }
+
+    #[test]
+    fn an_untrusted_chain_is_called_private_ca() {
+        assert_eq!(
+            classify(0, "invalid peer certificate: UnknownIssuer"),
+            Edge::PrivateCa
+        );
+        assert_eq!(
+            classify(0, "error:0A000086::alert hand shake"),
+            Edge::PrivateCa
+        );
+    }
+
+    #[test]
+    fn a_refused_port_is_not_blamed_on_certificates() {
+        assert_eq!(
+            classify(0, "tcp connect error: Connection refused"),
+            Edge::Unreachable
+        );
+        assert_eq!(classify(0, "operation timed out"), Edge::Unreachable);
+    }
+
+    #[test]
+    fn the_probe_key_follows_the_endpoint_domain() {
+        assert_eq!(
+            edge_key("a.alidns-2.com", "cfaxn.x.com"),
+            "a.alidns-2.com|cfaxn.x.com"
+        );
+        let cache = EdgeCache::default();
+        assert!(cache.stale("k"));
+        cache.store("k", Edge::PrivateCa);
+        assert_eq!(cache.peek("k"), Some(Edge::PrivateCa));
+        assert!(cache.known("k"));
+        assert!(!cache.stale("k"));
+        assert_eq!(cache.peek("other"), None);
     }
 }
 
