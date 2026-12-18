@@ -201,10 +201,9 @@ fn endpoint_findings(query: &JsonValue, facts: &Facts, out: &mut Vec<Finding>) {
             "回源体检判定：{}。提供商节点会整组不通，先改对再下发。",
             facts.origin_check_text
         ))),
-        "unknown" => out.push(Finding::warn(format!(
-            "回源体检没有定论：{}",
-            facts.origin_check_text
-        ))),
+        // 证据不足是探测本身的局限（服务器出口≠客户端出口，Cloudflare 还会吞掉
+        // 源站错误页正文），列在自检里只会刷屏，所以不输出。
+        "unknown" => {}
         "live" => out.push(Finding::info(
             "回源体检确认回源地址上有程序在应答。".to_string(),
         )),

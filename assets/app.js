@@ -585,7 +585,10 @@
             const hit = endpointChecks[origin];
             const saved = (endpointSaved || '').split('|');
             const parts = [];
-            if (hit && hit.level) parts.push(hit.mark + ' ' + (hit.summary || '回源体检：' + hit.level));
+            // 「证据不足」这类结论只在接口里留着，不在页面上刷屏
+            if (hit && (hit.level === 'live' || hit.level === 'dead')) {
+                parts.push(hit.mark + ' ' + (hit.summary || '回源体检：' + hit.level));
+            }
             if (saved.length === 2 && saved[1] && saved[1] !== origin) {
                 parts.push('⚠️ 提供商回源还指着 ' + saved[1] + '，改完记得点「配置回源」。');
             }
@@ -607,6 +610,8 @@
 
         function verifyLine(verify) {
             if (!verify || !verify.level) return '';
+            // 证据不足时不往页面上倒一长段探测细节
+            if (verify.level === 'unknown') return '';
             return ' 回源体检：' + verify.mark + ' ' + verify.summary;
         }
 
