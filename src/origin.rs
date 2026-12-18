@@ -222,20 +222,6 @@ pub fn judge(
                 ),
             );
         }
-        if extra.points_to_panel() {
-            // 免费套餐也能用 Origin Rules 按主机名把回源重写到代理端口，
-            // 这时「记录指向跑面板的机器」是正当配置，不能当反证。
-            return (
-                Level::Unknown,
-                format!(
-                    "回源 {origin} 的解析记录指向 {}，正是运行本面板的这台机器（订阅路径回 404，无网页指纹）。\
-                     若你在 Cloudflare 的 Origin Rules 里把这个主机名重定向到代理端口，这是正常配置；\
-                     没配的话提供商节点会整组不通。{}",
-                    extra.record_label(),
-                    extra.alternatives_hint()
-                ),
-            );
-        }
         if root_is_site {
             return (
                 Level::Dead,
@@ -493,8 +479,8 @@ mod tests {
 
     #[test]
     fn the_panel_box_alone_is_not_evidence_of_a_dead_origin() {
-        // 被证伪的旧结论：记录指向跑面板的机器也可能是正当配置——Cloudflare 的
-        // Origin Rules 能按主机名把回源重写到代理端口，免费套餐就支持。
+        // 记录指向跑面板的机器不能当反证：Cloudflare 的 Origin Rules 能按主机名把回源
+        // 重写到代理端口（免费套餐就支持）。这种情形只说「证据不足」，不再复述同机细节。
         let (level, text) = judge(
             &bare(404),
             &bare(404),
@@ -502,10 +488,7 @@ mod tests {
             &extra(Some("198.51.100.7"), &["198.51.100.7"]),
         );
         assert_eq!(level, Level::Unknown, "同机不能单独判死: {text}");
-        assert!(
-            text.contains("Origin Rules"),
-            "要提示可能是转发配置: {text}"
-        );
+        assert!(!text.contains("运行本面板"), "同机细节已按要求去掉: {text}");
     }
 
     #[test]
